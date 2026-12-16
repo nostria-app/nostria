@@ -45,7 +45,7 @@ import { type NostrRecord } from '../../interfaces';
 import { BookmarkService } from '../../services/bookmark.service';
 import { AccountStateService } from '../../services/account-state.service';
 import { LayoutService } from '../../services/layout.service';
-import { SharedRelayService } from '../../services/relays/shared-relay';
+import { UserRelayService } from '../../services/relays/user-relay';
 import { EventService } from '../../services/event';
 import { ZapService } from '../../services/zap.service';
 import { LoggerService } from '../../services/logger.service';
@@ -237,7 +237,7 @@ export class ArticleDisplayComponent implements OnDestroy {
   bookmark = inject(BookmarkService);
   accountState = inject(AccountStateService);
   private dialog = inject(MatDialog);
-  private sharedRelay = inject(SharedRelayService);
+  private readonly userRelay = inject(UserRelayService);
   private eventService = inject(EventService);
   private zapService = inject(ZapService);
   private logger = inject(LoggerService);
@@ -409,14 +409,9 @@ export class ArticleDisplayComponent implements OnDestroy {
 
     // Load engagement metrics when article changes
     effect(() => {
-      const article = this.article();
-      const currentMode = this.mode();
-
-      // Only load engagement in full mode
-      if (currentMode === 'full' && article.event) {
-        untracked(() => {
-          this.loadEngagementMetrics(article.event!);
-        });
+      const event = this.event();
+      if (this.mode() === 'full' && event) {
+        untracked(() => this.loadEngagementMetrics(event));
       }
     });
 
@@ -868,19 +863,11 @@ export class ArticleDisplayComponent implements OnDestroy {
 
   private async loadCommentCount(event: Event): Promise<number> {
     try {
-      // Get the 'd' tag (identifier) for addressable events
-      const dTag = event.tags.find(tag => tag[0] === 'd')?.[1] || '';
-      const aTagValue = `${event.kind}:${event.pubkey}:${dTag}`;
-
-      // Query for kind 1111 comments using the 'A' tag for addressable events
-      const filter = {
+      const comments = await this.userRelay.getAddressableComments(event, {
         kinds: [1111],
-        '#A': [aTagValue],
         limit: 100,
-      };
-
-      const comments = await this.sharedRelay.getMany(event.pubkey, filter);
-      return comments?.length || 0;
+      });
+      return comments.length;
     } catch (err) {
       this.logger.error('Failed to load comments for article:', err);
       return 0;
