@@ -24,8 +24,10 @@ import { DiscoveryRelayService } from './relays/discovery-relay';
 import { SettingsService } from './settings.service';
 import { DesktopNotificationService } from './desktop-notification.service';
 
-/** Force NIP-42 auth on DM relay reads/subscribes (AUTH-gated kind 1059 inboxes). */
+/** Force NIP-42 auth on account-relay DM reads/subscribes. Never allowWs. */
 const DM_AUTHED = { auth: true } as const;
+/** Kind 10050 inbox path only: AUTH plus overlay ws://. */
+const DM_INBOX = { auth: true, allowWs: true } as const;
 
 // Define interfaces for our DM data structures
 interface Chat {
@@ -1502,7 +1504,12 @@ export class MessagingService implements NostriaService {
       }
 
       // Query for incoming messages (AUTH required for NIP-17 inbox relays)
-      const incomingEvents = await this.pool.query(allRelays, filterIncoming, 15000, DM_AUTHED);
+      const incomingEvents = await this.queryInboxAndAccount(
+        this.inboxOnlyRelayUrls(dmRelayUrls, accountRelays),
+        accountRelays,
+        filterIncoming,
+        15000,
+      );
       this.logger.info(`Found ${incomingEvents.length} incoming events during refresh`);
 
       for (const event of incomingEvents) {
@@ -1884,9 +1891,19 @@ export class MessagingService implements NostriaService {
       // Get DM relay URLs from kind 10050
       const dmRelayEvent = await this.database.getEventByPubkeyAndKind(myPubkey, kinds.DirectMessageRelaysList);
 
-      const dmRelayUrls = dmRelayEvent?.tags
-        .filter(t => t[0] === 'relay' && t[1])
-        .map(t => t[1]) || [];
+      const dmRelayUrls = this.utilities.normalizeRelayUrls(
+        dmRelayEvent?.tags
+          .filter(t => t[0] === 'relay' && t[1])
+          .map(t => t[1]) || [],
+        false,
+        {
+          source: 'account-relays',
+          ownerPubkey: myPubkey,
+          eventKind: kinds.DirectMessageRelaysList,
+          details: 'kind 10050 dm relays for supplemental query',
+          allowWs: true,
+        }
+      );
 
       // DM relays only — discovery/indexer relays are not for DM content
       const allAdditionalRelays = [...new Set([...dmRelayUrls])];
@@ -1911,7 +1928,7 @@ export class MessagingService implements NostriaService {
       });
 
       // Query all additional relays for messages (AUTH required for NIP-17 inbox relays)
-      const events = await this.pool.query(uniqueRelays, filter, 10000, DM_AUTHED);
+      const events = await this.pool.query(uniqueRelays, filter, 10000, DM_INBOX);
 
       this.logger.info(`Found ${events.length} events from additional relays`);
 
@@ -2006,9 +2023,8 @@ export class MessagingService implements NostriaService {
   private liveSubscription: { close: () => void } | null = null;
 
   /**
-   * Get the relay URLs to use for DM subscriptions.
-   * First tries to get DM relays from kind 10050 (NIP-17),
-   * falls back to account relays if no DM relays are configured.
+   * Kind 10050 inbox relays for this pubkey, including overlay ws://.
+   * Account relays are omitted so callers can read them with DM_AUTHED.
    */
   private async getDmRelayUrls(pubkey: string): Promise<string[]> {
     const relayUrls = new Set<string>();
@@ -2029,6 +2045,7 @@ export class MessagingService implements NostriaService {
           ownerPubkey: pubkey,
           eventKind: kinds.DirectMessageRelaysList,
           details: 'cached DM relays for live subscription',
+          allowWs: true,
         }
       );
 
@@ -2061,22 +2078,70 @@ export class MessagingService implements NostriaService {
       }
     }
 
-    const accountRelays = this.relay.getRelayUrls();
-    accountRelays.forEach(url => relayUrls.add(url));
+    const inboxRelays = Array.from(relayUrls);
 
-    const combinedRelays = Array.from(relayUrls);
-
-    if (combinedRelays.length === 0) {
-      this.logger.info('No DM relays found, using account relays', { count: accountRelays.length });
-      return accountRelays;
+    if (inboxRelays.length === 0) {
+      this.logger.info('No kind 10050 DM relays found');
+      return [];
     }
 
-    this.logger.info('Using combined DM relay set for subscription', {
-      count: combinedRelays.length,
-      relays: combinedRelays,
+    this.logger.info('Using kind 10050 DM relays', {
+      count: inboxRelays.length,
+      relays: inboxRelays,
     });
 
-    return combinedRelays;
+    return inboxRelays;
+  }
+
+  /** Kind 10050 URLs that are not also on the account list. allowWs stays here only. */
+  private inboxOnlyRelayUrls(dmRelayUrls: string[], accountRelays: string[]): string[] {
+    const accountSet = new Set(accountRelays);
+    return dmRelayUrls.filter(url => !accountSet.has(url));
+  }
+
+  private async queryInboxAndAccount(
+    inboxUrls: string[],
+    accountUrls: string[],
+    filter: Filter,
+    timeoutMs: number,
+  ): Promise<NostrEvent[]> {
+    const [inboxEvents, accountEvents] = await Promise.all([
+      inboxUrls.length > 0
+        ? this.pool.query(inboxUrls, filter, timeoutMs, DM_INBOX)
+        : Promise.resolve([]),
+      accountUrls.length > 0
+        ? this.pool.query(accountUrls, filter, timeoutMs, DM_AUTHED)
+        : Promise.resolve([]),
+    ]);
+
+    const seen = new Set<string>();
+    const merged: NostrEvent[] = [];
+    for (const event of [...inboxEvents, ...accountEvents]) {
+      if (seen.has(event.id)) {
+        continue;
+      }
+      seen.add(event.id);
+      merged.push(event);
+    }
+    return merged;
+  }
+
+  private subscribeInboxAndAccount(
+    inboxUrls: string[],
+    accountUrls: string[],
+    filter: Filter,
+    onEvent: (event: NostrEvent) => void,
+  ): { close: () => void } {
+    const subscriptions: { close: () => void }[] = [];
+    if (inboxUrls.length > 0) {
+      subscriptions.push(this.pool.subscribe(inboxUrls, filter, onEvent, DM_INBOX));
+    }
+    if (accountUrls.length > 0) {
+      subscriptions.push(this.pool.subscribe(accountUrls, filter, onEvent, DM_AUTHED));
+    }
+    return {
+      close: () => subscriptions.forEach(subscription => subscription.close()),
+    };
   }
 
   /**
@@ -2268,7 +2333,12 @@ export class MessagingService implements NostriaService {
     };
 
     // Subscribe to messages where we're tagged (incoming + our outgoing NIP-44)
-    const sub1 = this.pool.subscribe(allRelays, filterTagged, processEvent, DM_AUTHED);
+    const sub1 = this.subscribeInboxAndAccount(
+      this.inboxOnlyRelayUrls(dmRelayUrls, accountRelays),
+      accountRelays,
+      filterTagged,
+      processEvent,
+    );
 
     // Subscribe to our outgoing NIP-04 messages
     const sub2 = this.pool.subscribe(accountRelays, filterAuthored, processEvent, DM_AUTHED);
@@ -2576,8 +2646,14 @@ export class MessagingService implements NostriaService {
     const chat = chatId ? this.getChat(chatId) : null;
     const knownMessageIds = new Set(chat?.messages.keys());
     const pageSize = Math.min(this.MESSAGE_SIZE, 100);
-    const relayUrls = await this.getDmRelayUrls(pubkey);
+    // Kind 10050-only URLs may be overlay ws://. Account relays stay DM_AUTHED.
+    const accountRelays = [...new Set(this.relay.getRelayUrls())];
+    const inboxRelays = this.inboxOnlyRelayUrls(await this.getDmRelayUrls(pubkey), accountRelays);
     if (!isCurrent()) return { messages: [], canAutoLoad: false };
+    const relayTargets = [
+      ...inboxRelays.map(relayUrl => ({ relayUrl, options: DM_INBOX })),
+      ...accountRelays.map(relayUrl => ({ relayUrl, options: DM_AUTHED })),
+    ];
 
     const filters: { scope: string; filter: Filter }[] = [];
     if (!chat || chat.encryptionType !== 'nip04') {
@@ -2604,14 +2680,14 @@ export class MessagingService implements NostriaService {
       );
     }
 
-    const streams = relayUrls.flatMap(relayUrl => filters.map(({ scope, filter }) => {
+    const streams = relayTargets.flatMap(({ relayUrl, options }) => filters.map(({ scope, filter }) => {
       const key = JSON.stringify([pubkey, relayUrl, scope]);
       let cursor = this.historyCursors.get(key);
       if (!cursor) {
         cursor = { until: this.utilities.currentDate(), limit: pageSize };
         this.historyCursors.set(key, cursor);
       }
-      return { relayUrl, filter, cursor };
+      return { relayUrl, filter, cursor, options };
     }));
 
     let activeStreams = streams;
@@ -2622,7 +2698,7 @@ export class MessagingService implements NostriaService {
         stream,
         events: await this.pool.query([stream.relayUrl], {
           ...stream.filter, until: stream.cursor.until, limit: stream.cursor.limit,
-        }, 15000, DM_AUTHED),
+        }, 15000, stream.options),
       })));
       if (!isCurrent()) return { messages: [], canAutoLoad: false };
 

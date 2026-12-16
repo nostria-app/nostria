@@ -27,6 +27,8 @@ describe('MessagingService history', () => {
   const autoDecrypt = vi.fn<EncryptionService['autoDecrypt']>();
   const saveDirectMessage = vi.fn<DatabaseService['saveDirectMessage']>().mockResolvedValue(undefined);
   const markChatAsRead = vi.fn<DatabaseService['markChatAsRead']>();
+  const getEventByPubkeyAndKind = vi.fn();
+  let accountRelayUrls = ['wss://account'];
   let service: MessagingService;
   let relayEvents: Map<string, NostrEvent[]>;
 
@@ -61,11 +63,13 @@ describe('MessagingService history', () => {
 
   beforeEach(() => {
     pubkey.set(me);
+    accountRelayUrls = ['wss://account'];
     relayEvents = new Map();
     query.mockReset().mockImplementation(serveEvents);
     autoDecrypt.mockReset().mockImplementation(async content => ({ content, algorithm: 'nip44' }));
     saveDirectMessage.mockClear();
     markChatAsRead.mockReset().mockResolvedValue(undefined);
+    getEventByPubkeyAndKind.mockReset().mockResolvedValue({ tags: [['relay', 'wss://dm']] });
     TestBed.configureTestingModule({ providers: [
       provideZonelessChangeDetection(), MessagingService,
       { provide: NostrService, useValue: {} },
@@ -76,18 +80,19 @@ describe('MessagingService history', () => {
       { provide: UtilitiesService, useValue: {
         currentDate: () => now,
         getPTagsValuesFromEvent: (item: NostrEvent) => item.tags.filter(tag => tag[0] === 'p').map(tag => tag[1]),
-        normalizeRelayUrls: (urls: string[]) => urls,
+        normalizeRelayUrls: (urls: string[], _includeIgnored = false, context?: { allowWs?: boolean }) =>
+          urls.filter(url => !url.startsWith('ws://') || context?.allowWs === true),
       } },
       { provide: EncryptionService, useValue: {
         autoDecrypt, isContentEncrypted: () => true,
       } satisfies Pick<EncryptionService, 'autoDecrypt' | 'isContentEncrypted'> },
       { provide: EncryptionPermissionService, useValue: { needsPermission: () => false } },
-      { provide: AccountRelayService, useValue: { getRelayUrls: () => ['wss://account'] } },
+      { provide: AccountRelayService, useValue: { getRelayUrls: () => accountRelayUrls } },
       { provide: RelayPoolService, useValue: { query } satisfies Pick<RelayPoolService, 'query'> },
       { provide: DiscoveryRelayService, useValue: {} },
       { provide: DatabaseService, useValue: {
         init: vi.fn().mockResolvedValue(undefined),
-        getEventByPubkeyAndKind: vi.fn().mockResolvedValue({ tags: [['relay', 'wss://dm']] }),
+        getEventByPubkeyAndKind,
         getDirectMessage: vi.fn().mockResolvedValue(null),
         messageExists: vi.fn().mockResolvedValue(false), saveDirectMessage, markChatAsRead,
       } },
@@ -99,6 +104,45 @@ describe('MessagingService history', () => {
     ] });
     service = TestBed.inject(MessagingService);
     service.MESSAGE_SIZE = 2;
+  });
+
+  it('queries overlay ws:// inboxes with allowWs and account relays with auth only', async () => {
+    const yggInbox = 'ws://[31b:6f20:c7f2:3ddf::3221]/';
+    const leakedAccountWs = 'ws://evil.example.com/';
+    accountRelayUrls = ['wss://account', leakedAccountWs];
+    getEventByPubkeyAndKind.mockResolvedValue({
+      tags: [['relay', yggInbox], ['relay', 'wss://account'], ['relay', leakedAccountWs]],
+    });
+    addChat();
+    relayEvents.set(yggInbox, [wrap('from-ygg', 500)]);
+
+    await service.loadMoreMessages(chatId);
+
+    const calls = query.mock.calls.map(([urls, , , options]) => ({
+      relay: urls[0],
+      alone: urls.length === 1,
+      options,
+    }));
+    expect(calls.every(call => call.alone)).toBe(true);
+    expect(calls).toContainEqual({
+      relay: yggInbox,
+      alone: true,
+      options: { auth: true, allowWs: true },
+    });
+    expect(calls).toContainEqual({
+      relay: 'wss://account',
+      alone: true,
+      options: { auth: true },
+    });
+    expect(calls).toContainEqual({
+      relay: leakedAccountWs,
+      alone: true,
+      options: { auth: true },
+    });
+    expect(calls.some(call => call.options?.allowWs === true && (
+      call.relay === leakedAccountWs || call.relay === 'wss://account'
+    ))).toBe(false);
+    expect(service.getChatMessages(chatId).map(message => message.id)).toEqual(['from-ygg']);
   });
 
   it('loads legacy messages in both directions across long gaps using peer filters', async () => {
