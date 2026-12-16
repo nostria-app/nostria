@@ -1,5 +1,6 @@
 import { inject, Injector, Service } from '@angular/core';
-import { Event, Filter } from 'nostr-tools';
+import { Event, Filter, kinds } from 'nostr-tools';
+import { DEFAULT_ACCOUNT_RELAY } from './default-account-relays';
 import { DiscoveryRelayService } from './discovery-relay';
 import { LoggerService } from '../logger.service';
 import { RelaysService } from './relays';
@@ -486,6 +487,23 @@ export class UserRelayService {
     return options.optimize === false ? resolved : this.getEffectiveRelayUrls(resolved);
   }
 
+  async getAddressableComments(
+    event: Event,
+    page: { kinds: number[]; limit: number; until?: number },
+  ): Promise<Event[]> {
+    // NIP-22 comments reference the stable address across revisions of the root event.
+    const identifier = event.tags.find(tag => tag[0] === 'd')?.[1] ?? '';
+    const address = `${event.kind}:${event.pubkey}:${identifier}`;
+    const relays = await this.getInteractionRelayUrls(event.pubkey);
+    // An article author's outbox may have their reply but not the original comment.
+    if (event.kind === kinds.LongFormArticle && !relays.includes(DEFAULT_ACCOUNT_RELAY)) {
+      relays.push(DEFAULT_ACCOUNT_RELAY);
+    }
+
+    const comments = await this.getEventsWithSubscription(relays, { ...page, '#A': [address] });
+    return [...new Map(comments.map(comment => [comment.id, comment])).values()];
+  }
+
   /**
    * Relays to ask for NIP-45 COUNT. Uses the full author+account set (not the
    * 4-relay optimal slice), then fills in other known COUNT-capable relays so
@@ -665,6 +683,7 @@ export class UserRelayService {
       authors?: string[];
       kinds?: number[];
       '#e'?: string[];
+      '#A'?: string[];
       '#p'?: string[];
       '#q'?: string[];
       since?: number;

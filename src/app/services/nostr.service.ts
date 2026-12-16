@@ -160,6 +160,13 @@ export class NostrService implements NostriaService {
     reject: (error: Error) => void;
   }[] = [];
   private isExtensionSigning = false;
+
+  /**
+   * Applies only to the NIP-07 extension signing queue. A hung
+   * window.nostr.signEvent must leave that queue. NIP-46, NIP-55, and the
+   * nsec PIN prompt are not covered by this limit.
+   */
+  static readonly SIGNER_RESPONSE_TIMEOUT_MS = 180_000;
   private extensionInteractionQueue: Promise<void> = Promise.resolve();
 
   // Default relays for new user accounts
@@ -175,6 +182,8 @@ export class NostrService implements NostriaService {
   ];
   publishQueue: any[] = [];
   accountSubscription: any = null;
+  /** Kind 10000 is subscribed without the metadata `since` window. */
+  private muteListSubscription: { close?: () => void } | null = null;
 
   // These are cache-lookups for the metadata and relays of all users,
   // to avoid query the database all the time.
@@ -661,6 +670,7 @@ export class NostrService implements NostriaService {
       }
       this.accountSubscription = null;
     }
+    this.closeMuteListSubscription();
     // this.accountState.clearProfileCache();
     // this.accountsMetadata.set([]);
     // this.accountsRelays.set([]);
@@ -731,7 +741,6 @@ export class NostrService implements NostriaService {
       kinds: [
         kinds.Metadata,      // 0 - profile
         kinds.Contacts,      // 3 - following list
-        kinds.Mutelist,      // 10000 - mute list
         10001,               // 10001 - pinned notes
         kinds.RelayList,     // 10002 - relay configuration
         10023,               // 10023 - pinned articles
@@ -960,6 +969,42 @@ export class NostrService implements NostriaService {
     };
 
     this.accountSubscription = this.accountRelay.subscribe(filter, onEvent, onEose);
+    // Kind 10000 is often older than lastSync. Leaving it on the `since`
+    // filter skips the real list and the next edit can publish that partial cache.
+    this.closeMuteListSubscription();
+    this.muteListSubscription = this.accountRelay.subscribe({
+      kinds: [kinds.Mutelist],
+      authors: [pubkey],
+    }, onEvent);
+  }
+
+  private closeMuteListSubscription(): void {
+    if (!this.muteListSubscription) return;
+    try {
+      this.muteListSubscription.close?.();
+    } catch (error) {
+      this.logger.warn('Error closing mute list subscription', error);
+    }
+    this.muteListSubscription = null;
+  }
+
+  private withSignerTimeout<T>(promise: Promise<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error('Signer response timed out')),
+        NostrService.SIGNER_RESPONSE_TIMEOUT_MS,
+      );
+      promise.then(
+        value => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        error => {
+          clearTimeout(timer);
+          reject(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
+    });
   }
 
   /** Queue NIP-07 sign requests so only one extension prompt runs at a time. */
@@ -987,8 +1032,14 @@ export class NostrService implements NostriaService {
     try {
       while (this.extensionSigningQueue.length > 0) {
         const request = this.extensionSigningQueue.shift()!;
+        // Abandon a hung extension prompt so the next sign is not stuck behind it.
+        // A late approval cannot resolve this request.
+        const signing = this.performExtensionSigning(request.event);
+        signing.catch(error => {
+          this.logger.debug('[Extension Signing] In-flight sign settled after the queue moved on', error);
+        });
         try {
-          request.resolve(await this.performExtensionSigning(request.event));
+          request.resolve(await this.withSignerTimeout(signing));
         } catch (error) {
           this.logger.error('[Extension Signing] Failed', error);
           request.reject(error instanceof Error ? error : new Error(String(error)));
@@ -1035,18 +1086,25 @@ export class NostrService implements NostriaService {
 
     this.setExtensionSigningUiActive(true);
     try {
-      // Never time out acquiring the lock: a second window.nostr.signEvent while
-      // the previous prompt is open makes Alby throw
+      // The lock is released after SIGNER_RESPONSE_TIMEOUT_MS (180s) when the
+      // extension does not answer. The next signEvent can then be sent while
+      // the old Alby prompt is still open, and Alby may reject it with
       // `Insufficient permissions, required "nostr.signevent"`.
       const signed = await this.runExclusiveExtensionInteraction(async () => {
         this.logger.debug('[Extension Signing] signEvent', { kind: eventTemplate.kind });
 
-        const result = await new Promise<Event>((resolve, reject) => {
+        const result = await this.withSignerTimeout(new Promise<Event>((resolve, reject) => {
+          let settled = false;
+          const finish = (settle: () => void) => {
+            if (settled) return;
+            settled = true;
+            this.ngZone.run(settle);
+          };
           window.nostr!.signEvent(eventTemplate).then(
-            signedEvent => this.ngZone.run(() => resolve(signedEvent as Event)),
-            (err: Error) => this.ngZone.run(() => reject(err))
+            signedEvent => finish(() => resolve(signedEvent as Event)),
+            (err: Error) => finish(() => reject(err)),
           );
-        });
+        }));
 
         // Let the extension close its prompt before the next signEvent is sent.
         await new Promise<void>(resolve => setTimeout(resolve, 300));
@@ -1508,7 +1566,7 @@ export class NostrService implements NostriaService {
    * Call this before PoW mining so the mined event already includes them —
    * adding tags after mining invalidates NIP-13 proof-of-work.
    */
-  appendAutoPublishTags(tags: string[][], kind: number): string[][] {
+  appendAutoPublishTags(tags: string[][], kind: number, createdAt = Math.floor(Date.now() / 1000)): string[][] {
     const currentUser = this.accountState.account();
     if (!currentUser) {
       return tags.map(tag => [...tag]);
@@ -1524,7 +1582,7 @@ export class NostrService implements NostriaService {
     ) {
       const globalExpiration = this.accountLocalState.getGlobalEventExpiration(currentUser.pubkey);
       if (globalExpiration !== null) {
-        const expirationTimestamp = Math.floor(Date.now() / 1000) + (globalExpiration * 3600);
+        const expirationTimestamp = createdAt + (globalExpiration * 3600);
         nextTags.push(['expiration', expirationTimestamp.toString()]);
       }
     }

@@ -13,6 +13,7 @@ import { AccountStateService } from '../../services/account-state.service';
 import { LayoutService } from '../../services/layout.service';
 import { EventService } from '../../services/event';
 import { SharedRelayService } from '../../services/relays/shared-relay';
+import { UserRelayService } from '../../services/relays/user-relay';
 
 export type CommentKindFilter = 'nip22' | 'nip10' | 'all';
 
@@ -54,6 +55,7 @@ export class CommentsListComponent implements AfterViewInit {
   private layout = inject(LayoutService);
   private eventService = inject(EventService);
   private sharedRelay = inject(SharedRelayService);
+  private readonly userRelay = inject(UserRelayService);
 
   comments = signal<NostrRecord[]>([]);
   isLoading = signal(false);
@@ -156,27 +158,14 @@ export class CommentsListComponent implements AfterViewInit {
     this.isLoading.set(true);
 
     try {
-      const userPubkey = this.accountState.pubkey();
-      if (!userPubkey) {
-        this.isLoading.set(false);
-        return;
-      }
-
-      // Determine filter based on event kind
-      // For addressable events (like articles, kind 30023), query by 'A' tag
-      // For regular events, query by both 'e' and 'E' tags
       const isAddressable = event.kind >= 30000 && event.kind < 40000;
-      const filter: Record<string, unknown> = {
+      const filter = {
         kinds: this.effectiveKinds(),
         limit: this.INITIAL_LIMIT,
       };
 
-      if (isAddressable) {
-        // Get the 'd' tag (identifier) for addressable events
-        const dTag = event.tags.find(tag => tag[0] === 'd')?.[1] || '';
-        const aTagValue = `${event.kind}:${event.pubkey}:${dTag}`;
-        filter['#A'] = [aTagValue];
-      } else {
+      if (!isAddressable) {
+        const userPubkey = this.accountState.pubkey() || event.pubkey;
         // Regular events use event ID in both tag variants
         const uppercaseEventTagFilter: Record<string, unknown> = {
           ...filter,
@@ -221,7 +210,7 @@ export class CommentsListComponent implements AfterViewInit {
       }
 
       // Query for initial batch of comments (most recent 30)
-      const commentEvents = await this.sharedRelay.getMany(userPubkey, filter);
+      const commentEvents = await this.userRelay.getAddressableComments(event, filter);
 
       if (!commentEvents || commentEvents.length === 0) {
         this.hasMore.set(false);
@@ -262,25 +251,15 @@ export class CommentsListComponent implements AfterViewInit {
     this.isLoadingMore.set(true);
 
     try {
-      const userPubkey = this.accountState.pubkey();
-      if (!userPubkey) {
-        this.isLoadingMore.set(false);
-        return;
-      }
-
-      // Determine filter based on event kind
       const isAddressable = event.kind >= 30000 && event.kind < 40000;
-      const filter: Record<string, unknown> = {
+      const filter = {
         kinds: this.effectiveKinds(),
         until: this.oldestCommentTimestamp - 1,
         limit: this.LOAD_MORE_LIMIT,
       };
 
-      if (isAddressable) {
-        const dTag = event.tags.find(tag => tag[0] === 'd')?.[1] || '';
-        const aTagValue = `${event.kind}:${event.pubkey}:${dTag}`;
-        filter['#A'] = [aTagValue];
-      } else {
+      if (!isAddressable) {
+        const userPubkey = this.accountState.pubkey() || event.pubkey;
         const uppercaseEventTagFilter: Record<string, unknown> = {
           ...filter,
           '#E': [event.id],
@@ -330,7 +309,7 @@ export class CommentsListComponent implements AfterViewInit {
       }
 
       // Query for older comments using until timestamp
-      const commentEvents = await this.sharedRelay.getMany(userPubkey, filter);
+      const commentEvents = await this.userRelay.getAddressableComments(event, filter);
 
       if (!commentEvents || commentEvents.length === 0) {
         this.hasMore.set(false);

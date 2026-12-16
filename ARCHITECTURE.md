@@ -62,6 +62,7 @@ IMPORTANT: Make sure that in the UI for users, you don't call things for "events
 - **Streams**: Live streaming viewer
 - **Notifications**: Real-time activity notifications
 - **Push Notifications**: Some notifications via web push, such as Zaps, Follows and more. This is handled by separate service hosted by Nostria.
+- **Native Notifications**: Tauri uses `DesktopNotificationService` and the notification plugin to deliver new messages and social activity locally, without backend device registration. Device-only preferences live in `LocalSettingsService`. Delivery checks permission, account, mutes, focus, freshness and duplicate IDs; previews default off. Desktop social polling continues every minute while minimized. Browser polling retains its visibility-aware five-minute interval. Quitting, sleep and mobile OS suspension stop local delivery; web push remains a separate backend feature.
 - **Zaps**: Bitcoin Lightning payments (NIP-57)
 
 ---
@@ -774,6 +775,8 @@ const encrypted = await encryption.encrypt(content, recipientPubkey);
 const decrypted = await encryption.decrypt(content, senderPubkey);
 ```
 
+DM history uses independent, inclusive outer-event timestamp cursors per account, relay, and filter. Thread and conversation loading share the NIP-17 inbox scan because gift wraps hide the sender; all decrypted conversations are retained. Legacy NIP-04 threads query both directions for the selected peer. Scans are serialized and bounded to three rounds per gesture, preserve timestamp ties, and retain cursors for manual retry after empty or failed relay responses. Account/cache resets invalidate pending history work. The message view expands cached history first and restores its scroll position after rendering.
+
 ### Encrypted Media Flow
 
 Private direct messages can attach encrypted media files. For image and video attachments, Nostria now performs optional client-side preprocessing before encryption so the encrypted payload itself is smaller.
@@ -1164,6 +1167,27 @@ When running inside the Android Tauri app, local signer accounts use native NIP-
 ---
 
 ## Content Creation
+
+Notes use the rich contenteditable composer with inline attachments and reference previews.
+The legacy textarea and its device preference have been removed. Scheduling is toggled from
+the footer button immediately before advanced options; its date/time panel appears below the editor.
+
+### Device-local scheduled posts
+
+The note composer signs scheduled notes (and media-story companion events) immediately with
+the scheduled Unix timestamp in `created_at`. `ScheduledPostsService` persists the signed
+payloads and the author's resolved relay destinations atomically in a separate IndexedDB
+database, `nostria-scheduled-posts`, outside the event cache and its cleanup/republish paths.
+No private keys or unsigned drafts are stored in this queue. Scheduling does not publish.
+
+After the first browser render, the queue checks overdue posts, arms a timer, and checks
+again on visibility/online events. Delivery works across account switches without re-signing.
+IndexedDB leases coordinate tabs and recover interrupted delivery; retries reuse signed IDs
+(at-least-once delivery) with backoff. Each media event is checkpointed after relay acceptance.
+Posts are removed only after every event has been accepted by at least one relay, or canceled.
+Clearing device app data removes the queue. Its manager is a panel inside the note editor,
+alongside Settings; the command palette opens the editor directly to that panel.
+Edits, proof-of-work posts, and X cross-posting currently cannot be scheduled.
 
 ### Editors
 
