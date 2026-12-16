@@ -481,12 +481,14 @@ export class App implements OnInit, OnDestroy {
   unreadNotificationsCount = computed(() => {
     const pubkey = this.accountState.pubkey();
     const clearedAt = pubkey ? this.accountLocalState.getNotificationClearedAt(pubkey) : 0;
+    const spamIds = this.notificationService.likelySpamIds();
 
     return this.notificationService
       .notifications()
       .filter(
         notification =>
           !notification.read &&
+          !spamIds.has(notification.id) &&
           this.contentNotificationTypes.includes(notification.type) &&
           (clearedAt <= 0 || Math.floor(notification.timestamp / 1000) > clearedAt)
       ).length;

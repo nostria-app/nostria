@@ -1,5 +1,6 @@
 import { computed, effect, inject, signal, untracked, OnDestroy, Service } from '@angular/core';
 import { LoggerService } from './logger.service';
+import { LocalSettingsService } from './local-settings.service';
 import {
   GeneralNotification,
   Notification,
@@ -13,6 +14,7 @@ import { Event } from 'nostr-tools';
 import { AccountStateService } from './account-state.service';
 import { PublishEventBus } from './publish-event-bus.service';
 import { AccountRelayService } from './relays/account-relay';
+import { findLikelySpam } from '../utils/notification-spam';
 
 @Service()
 export class NotificationService implements OnDestroy {
@@ -23,6 +25,7 @@ export class NotificationService implements OnDestroy {
   private logger = inject(LoggerService);
   private database = inject(DatabaseService);
   private accountState = inject(AccountStateService);
+  private readonly localSettings = inject(LocalSettingsService);
   private eventBus = inject(PublishEventBus);
   private accountRelay = inject(AccountRelayService);
 
@@ -57,6 +60,12 @@ export class NotificationService implements OnDestroy {
     }
     return [...notifications.values()];
   });
+
+  private readonly following = computed(() => new Set(this.accountState.followingList()));
+  readonly likelySpamIds = computed(() => this.localSettings.filterSuspiciousNotifications()
+    ? findLikelySpam(this.notifications(), this.following())
+    : new Set<string>()
+  );
 
   // Signal to track if notifications have been loaded from storage
   private _notificationsLoaded = signal(false);
@@ -642,6 +651,17 @@ export class NotificationService implements OnDestroy {
     // Persist the updated notification to storage
     for (const notification of updatedNotifications) {
       void this.persistNotificationToStorage({ ...notification, read: true });
+    }
+  }
+
+  markAsNotSpam(id: string): void {
+    const ids = this.getNotificationGroupIds(id);
+    const updated = this._notifications().map(notification =>
+      ids.has(notification.id) ? { ...notification, spamDismissed: true } : notification
+    );
+    this._notifications.set(updated);
+    for (const notification of updated) {
+      if (ids.has(notification.id)) void this.persistNotificationToStorage(notification);
     }
   }
 

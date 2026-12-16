@@ -155,6 +155,8 @@ export interface GeneralNotification extends Notification {
 
 // Content notification (social interactions)
 export interface ContentNotification extends Notification {
+  // Local review decision for this notification only.
+  spamDismissed?: boolean;
   // The pubkey of the user who triggered the notification (follower, reposter, etc.)
   authorPubkey: string;
   // Optional: the event ID that triggered this notification

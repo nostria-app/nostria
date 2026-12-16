@@ -24,6 +24,7 @@ describe('ContentNotificationService', () => {
   };
   let mockAccountLocalState: MockedObject<AccountLocalStateService>;
   let mockNotificationService: {
+    likelySpamIds: ReturnType<typeof signal<Set<string>>>;
     notifications: ReturnType<typeof signal<unknown[]>>;
     addNotification: Mock;
     removeNotification: Mock;
@@ -73,6 +74,7 @@ describe('ContentNotificationService', () => {
     mockAccountLocalState.hasProcessedFollowerNotification.mockReturnValue(false);
 
     mockNotificationService = {
+      likelySpamIds: signal(new Set<string>()),
       notifications: signal<unknown[]>([]),
       addNotification: vi.fn(),
       removeNotification: vi.fn(),
@@ -391,6 +393,24 @@ describe('ContentNotificationService', () => {
   });
 
   describe('refreshRecentNotifications', () => {
+    it('stores likely spam for review without sending a desktop alert', async () => {
+      const event = {
+        id: 'giveaway', pubkey: TEST_PUBKEY_B, created_at: Math.floor(Date.now() / 1000),
+        kind: kinds.ShortTextNote, tags: [['p', TEST_PUBKEY_A]],
+        content: 'Claim your ETH bonus!', sig: '',
+      };
+      mockNotificationService.likelySpamIds.set(new Set([`content-${NotificationType.MENTION}-giveaway`]));
+      mockAccountRelay.getMany.mockImplementation(async <T>(filter: { kinds?: number[] }) =>
+        (filter.kinds?.includes(kinds.ShortTextNote) ? [event] : []) as T[],
+      );
+      await service.initialize();
+      await service.refreshRecentNotifications();
+      expect(mockNotificationService.persistNotificationToStorage).toHaveBeenCalledWith(
+        expect.objectContaining({ eventId: event.id }),
+      );
+      expect(TestBed.inject(DesktopNotificationService).notifyContent).not.toHaveBeenCalled();
+    });
+
     it.each(['recent', 'history'])('creates only a reply for a root-only note in %s scans', async (scan) => {
       const now = Math.floor(Date.now() / 1000);
       const event = {

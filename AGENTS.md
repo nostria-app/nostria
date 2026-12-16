@@ -46,7 +46,7 @@
 | E2E        | Playwright (`e2e/`)                                                                          |
 | Storage    | IndexedDB (`idb`)                                                                            |
 | Shells     | Web/PWA + **Tauri** desktop (Win/macOS/Linux) + **Tauri** mobile (Android/iOS)               |
-| i18n       | 20 locales, `$localize` / `i18n` attributes, source `src/locale/messages.json`               |
+| i18n       | English + 20 translations, `$localize` / `i18n`, source `src/locale/messages.json`            |
 | App URL    | https://nostria.app                                                                          |
 
 **Zoneless is the single most load-bearing fact.** `provideZonelessChangeDetection()` is active. Nothing re-renders because a `setTimeout`/promise resolved — only signal writes, `markForCheck`, and template events drive change detection. Mutating a plain class field and expecting the view to update is a silent bug.
@@ -64,7 +64,7 @@ npm test                      # unit tests: Vitest + chromium
 npm run test:e2e              # Playwright, all projects
 npm run schemas               # Nostr event schema validation (@nostrability/schemata)
 npm run gen:i18n              # extract i18n -> src/locale/messages.json
-npm run i18n:sync             # propagate new keys to the other 19 locales
+npm run i18n:sync             # propagate new keys to the other 20 locales
 npm run check:frame-protection
 npm run check:social-preview:prod
 ```

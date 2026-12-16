@@ -28,6 +28,8 @@ describe('NotificationsComponent', () => {
   let component: NotificationsComponent;
   let fixture: ComponentFixture<NotificationsComponent>;
   let mockNotificationService: {
+    likelySpamIds: ReturnType<typeof signal<Set<string>>>;
+    markAsNotSpam: Mock;
     notifications: ReturnType<typeof signal<Notification[]>>;
     markAsRead: Mock;
     clearNotifications: Mock;
@@ -69,6 +71,8 @@ describe('NotificationsComponent', () => {
   beforeEach(async () => {
     TestBed.resetTestingModule();
     mockNotificationService = {
+      likelySpamIds: signal(new Set<string>()),
+      markAsNotSpam: vi.fn(),
       notifications: signal<Notification[]>([]),
       markAsRead: vi.fn(),
       clearNotifications: vi.fn(),
@@ -166,7 +170,7 @@ describe('NotificationsComponent', () => {
     });
 
     it('should update the title when switching to system notifications', async () => {
-      component.setNotificationsView(true);
+      component.view.set('system');
       fixture.detectChanges();
       await fixture.whenStable();
 
@@ -174,6 +178,53 @@ describe('NotificationsComponent', () => {
         .querySelector('.panel-title-text')
         ?.textContent?.trim();
       expect(titleText).toBe('System Notifications');
+    });
+
+    it('separates spam from unread activity and allows review even with inbox filters', () => {
+      const hidden = createMockNotification({ id: 'hidden', type: NotificationType.REPLY });
+      const visible = createMockNotification({ id: 'visible' });
+      mockNotificationService.notifications.set([hidden, visible]);
+      mockNotificationService.likelySpamIds.set(new Set([hidden.id]));
+      expect(component.contentNotifications()).toEqual([visible]);
+      expect(component.newNotificationCount()).toBe(1);
+
+      component.onFiltersChanged({ [NotificationType.REPLY]: false });
+      component.wotFilterLevel.set('high');
+      component.view.set('spam');
+      expect(component.contentNotifications()).toEqual([hidden]);
+      expect(component.newNotificationCount()).toBe(0);
+      component.markAsRead(hidden.id);
+      expect(mockContentNotificationService.markNotificationsReadWatermark).not.toHaveBeenCalled();
+    });
+
+    it.each(['light', 'dark'])('opens and restores a hidden reply in %s mode', async theme => {
+      const host: HTMLElement = fixture.nativeElement;
+      host.classList.toggle('dark', theme === 'dark');
+      host.style.height = '600px';
+      host.style.width = '375px';
+      const reply = createMockNotification({ id: 'hidden', type: NotificationType.REPLY });
+      mockNotificationService.notifications.set([reply]);
+      mockNotificationService.likelySpamIds.set(new Set([reply.id]));
+      fixture.detectChanges();
+      expect(host.querySelector('.notification-item')).toBeNull();
+      const clickMenuItem = async (label: string) => {
+        await fixture.whenStable();
+        const buttons = document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]');
+        const item = Array.from(buttons).find(button => button.textContent.includes(label));
+        expect(item?.checkVisibility()).toBe(true);
+        item!.click();
+        fixture.detectChanges();
+      };
+      host.querySelector<HTMLButtonElement>('.panel-title-button')!.click();
+      await clickMenuItem('Likely spam');
+      await fixture.whenStable();
+      expect(host.querySelector('.panel-title-text')?.textContent).toContain('Likely spam');
+      expect(host.querySelector('.notification-badge')).toBeNull();
+      const options = host.querySelector<HTMLButtonElement>('.notification-actions button:last-of-type');
+      expect(options?.checkVisibility()).toBe(true);
+      options!.click();
+      await clickMenuItem('Not spam');
+      expect(mockNotificationService.markAsNotSpam).toHaveBeenCalledWith(reply.id);
     });
   });
 

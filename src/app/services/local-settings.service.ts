@@ -189,6 +189,7 @@ export interface LocalSettings {
    * 'none' means no filtering.
    */
   maxTaggedAccountsFilter: MaxTaggedAccountsFilter;
+  filterSuspiciousNotifications: boolean;
   /** Default reaction emoji sent on single-tap. Empty string means open picker instead. */
   defaultReactionEmoji: string;
   /** Show the article editor formatting toolbar above the body editor. */
@@ -227,6 +228,7 @@ const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
   menuItems: [], // Empty means use default order
   contentFilter: { ...DEFAULT_CONTENT_FILTER },
   maxTaggedAccountsFilter: 100, // Filter mass-tagging by default
+  filterSuspiciousNotifications: true,
   defaultReactionEmoji: '+', // Default reaction sent on single-tap
   articleEditorShowToolbar: true,
   articleEditorMediaOptimization: 'balanced',
@@ -282,6 +284,7 @@ export class LocalSettingsService {
   readonly menuItems = computed(() => this.settings().menuItems);
   readonly contentFilter = computed(() => this.settings().contentFilter ?? DEFAULT_CONTENT_FILTER);
   readonly maxTaggedAccountsFilter = computed(() => this.settings().maxTaggedAccountsFilter ?? 100);
+  readonly filterSuspiciousNotifications = computed(() => this.settings().filterSuspiciousNotifications);
   readonly defaultReactionEmoji = computed(() => this.settings().defaultReactionEmoji ?? '❤️');
   readonly articleEditorShowToolbar = computed(
     () => this.settings().articleEditorShowToolbar ?? true,

@@ -1521,7 +1521,9 @@ export class ContentNotificationService implements OnDestroy {
     this.notificationService.addNotification(notification);
     await this.notificationService.persistNotificationToStorage(notification);
 
-    void this.desktopNotifications.notifyContent(notification);
+    if (!this.notificationService.likelySpamIds().has(notification.id)) {
+      void this.desktopNotifications.notifyContent(notification);
+    }
 
     this.logger.debug(`Created content notification: ${notification.id}`);
   }
@@ -1768,6 +1770,7 @@ export class ContentNotificationService implements OnDestroy {
           kind: 1,
           sourceEvent: event,
           timestamp: event.created_at * 1000,
+          metadata: { content: event.content },
         });
       }
     } catch (error) {
@@ -1884,6 +1887,7 @@ export class ContentNotificationService implements OnDestroy {
           sourceEvent: event,
           timestamp: event.created_at * 1000,
           metadata: {
+            content: event.content,
             replyEventId: event.id,
             repliedToEventId: replyToTag?.[1],
             relatedToOwnNote: repliedToOwnNote,

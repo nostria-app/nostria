@@ -3,12 +3,15 @@ import { TestBed } from '@angular/core/testing';
 import { AccountStateService } from './account-state.service';
 import { ContentNotification, DatabaseService, NotificationType } from './database.service';
 import { LoggerService } from './logger.service';
+import { LocalSettingsService } from './local-settings.service';
 import { NotificationService } from './notification.service';
 import { PublishEventBus } from './publish-event-bus.service';
 import { AccountRelayService } from './relays/account-relay';
 
 describe('NotificationService event consolidation', () => {
   let service: NotificationService;
+  const followingList = signal<string[]>([]);
+  const filterSuspiciousNotifications = signal(true);
   const stored = new Map<string, Record<string, unknown>>();
   const database = {
     initialized: signal(true),
@@ -37,6 +40,8 @@ describe('NotificationService event consolidation', () => {
 
   beforeEach(() => {
     stored.clear();
+    followingList.set([]);
+    filterSuspiciousNotifications.set(true);
     vi.clearAllMocks();
     TestBed.configureTestingModule({
       providers: [
@@ -44,10 +49,14 @@ describe('NotificationService event consolidation', () => {
         NotificationService,
         PublishEventBus,
         { provide: DatabaseService, useValue: database },
+        { provide: LocalSettingsService, useValue: {
+          filterSuspiciousNotifications,
+        } satisfies Pick<LocalSettingsService, 'filterSuspiciousNotifications'> },
         { provide: AccountStateService, useValue: {
           pubkey: signal('recipient'),
           mutedAccounts: signal<string[]>([]),
-        } satisfies Pick<AccountStateService, 'pubkey' | 'mutedAccounts'> },
+          followingList,
+        } satisfies Pick<AccountStateService, 'pubkey' | 'mutedAccounts' | 'followingList'> },
         { provide: LoggerService, useValue: {
           debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(),
         } },
@@ -58,6 +67,78 @@ describe('NotificationService event consolidation', () => {
   });
 
   afterEach(() => TestBed.resetTestingModule());
+
+  it.each([
+    '💎 Free ETH Drop is LIVE. Check if you qualify',
+    '🪂 Live ETH Airdrop! Check your eligibility',
+    '⚡ Claim your ETH Bonus! Instant payout',
+    'ETH Airdrop is live! Connect your wallet',
+    '💎 Free ＥＴＨ Drop is LIVE. See if you qualify',
+  ])('hides the pitch "%s" unless the author is followed', message => {
+    const reply = note(NotificationType.REPLY, { message });
+    service.addNotification(reply);
+    expect(service.likelySpamIds()).toEqual(new Set([reply.id]));
+    followingList.set([reply.authorPubkey]);
+    expect(service.likelySpamIds().size).toBe(0);
+    expect(service.notifications()).toContainEqual(reply);
+  });
+
+  it('keeps warnings, ordinary conversations, and reaction previews visible', () => {
+    const messages = [
+      'Is the ETH airdrop live yet?',
+      'Free ETH drop is live. Check if you qualify — this is a scam!',
+      'Claim your ticket for the free meetup',
+      'Free and open source Bitcoin wallet. Check your balance offline.',
+      'Live from the Bitcoin conference. Check your email for the free recording.',
+      'ETH drop was steep today. Check your limit orders.',
+      'Ethereum rewards are down. Check your validator.',
+      'Check your bitcoin wallet, I sent you a few sats.',
+    ];
+    messages.forEach((message, i) => service.addNotification(
+      note(NotificationType.MENTION, { message, id: String(i), eventId: String(i) }),
+    ));
+    service.addNotification(note(NotificationType.REACTION, { message: 'Claim your ETH bonus!' }));
+    expect(service.likelySpamIds().size).toBe(0);
+  });
+
+  it('groups linked promotions across authors and types within a day for one recipient', () => {
+    const message = 'You are eligible! Claim a reward of 10 credits https://example.org/a';
+    const first = note(NotificationType.MENTION, { message });
+    service.addNotification(first);
+    service.addNotification(note(first.type, { message, id: 'copy', eventId: 'copy' }));
+    service.addNotification(note(first.type, {
+      message, id: 'elsewhere', authorPubkey: 'b', recipientPubkey: 'other',
+    }));
+    service.addNotification(note(first.type, {
+      message, id: 'old', authorPubkey: 'c', timestamp: first.timestamp - 86400001,
+    }));
+    expect(service.likelySpamIds().size).toBe(0);
+
+    const second = note(NotificationType.REPLY, {
+      authorPubkey: 'd',
+      metadata: { content: '🎉 YOU ARE ELIGIBLE. Claim a reward of 50 credits https://example.net/b' },
+    });
+    service.addNotification(second);
+    expect(service.likelySpamIds()).toEqual(new Set([first.id, 'copy', second.id]));
+    service.markAsNotSpam(second.id);
+    expect(service.likelySpamIds()).toEqual(new Set([first.id, 'copy']));
+  });
+
+  it('restores a consolidated event across reloads without approving the sender', async () => {
+    const message = 'Claim your ETH bonus!';
+    const reply = note(NotificationType.REPLY, { message });
+    await service.persistNotificationToStorage(reply);
+    await service.persistNotificationToStorage(note(NotificationType.MENTION, { message }));
+    await service.persistNotificationToStorage(note(reply.type, { message, id: 'other', eventId: 'other' }));
+    await service.loadNotifications();
+    expect(service.likelySpamIds()).toEqual(new Set([reply.id, 'other']));
+    service.markAsNotSpam(reply.id);
+    await service.loadNotifications();
+    expect(service.likelySpamIds()).toEqual(new Set(['other']));
+    filterSuspiciousNotifications.set(false);
+    expect(service.likelySpamIds().size).toBe(0);
+    expect(service.notifications()).toHaveLength(2);
+  });
 
   it.each([true, false])('shows one reply regardless of arrival order (reply first: %s)', (replyFirst) => {
     const reply = note(NotificationType.REPLY, {
