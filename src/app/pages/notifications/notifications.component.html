@@ -10,11 +10,11 @@
       aria-label="Select notifications view"
       i18n-aria-label="@@notifications.view.select"
     >
-      <mat-icon class="panel-title-icon">{{
-        showSystemNotifications() ? 'priority' : 'notifications'
-      }}</mat-icon>
+      <mat-icon class="panel-title-icon">{{ viewIcons[view()] }}</mat-icon>
       <span class="panel-title-text">
-        @if (showSystemNotifications()) {
+        @if (view() === 'spam') {
+          <ng-container i18n="@@notifications.view.spam">Likely spam</ng-container>
+        } @else if (view() === 'system') {
           <ng-container i18n="@@notifications.view.system">System Notifications</ng-container>
         } @else {
           <ng-container i18n="@@notifications.view.activity">Notifications</ng-container>
@@ -23,17 +23,24 @@
       <mat-icon class="panel-title-chevron">expand_more</mat-icon>
     </button>
     <mat-menu #notificationViewMenu="matMenu">
-      <button mat-menu-item (click)="setNotificationsView(false)">
+      <button mat-menu-item (click)="view.set('activity')">
         <mat-icon>notifications</mat-icon>
         <span i18n="@@notifications.view.activity">Notifications</span>
-        @if (!showSystemNotifications()) {
+        @if (view() === 'activity') {
           <mat-icon>check</mat-icon>
         }
       </button>
-      <button mat-menu-item (click)="setNotificationsView(true)">
+      <button mat-menu-item (click)="view.set('spam')">
+        <mat-icon>report</mat-icon>
+        <span i18n="@@notifications.view.spam">Likely spam</span> ({{ likelySpamIds().size }})
+        @if (view() === 'spam') {
+          <mat-icon>check</mat-icon>
+        }
+      </button>
+      <button mat-menu-item (click)="view.set('system')">
         <mat-icon>priority</mat-icon>
         <span i18n="@@notifications.view.system">System Notifications</span>
-        @if (showSystemNotifications()) {
+        @if (view() === 'system') {
           <mat-icon>check</mat-icon>
         }
       </button>
@@ -52,18 +59,20 @@
       <mat-icon>search</mat-icon>
     </button>
     <!-- Filter button with overlay panel -->
-    <app-filter-button [active]="hasActiveFilters()" [tooltip]="filterTooltipLabel">
-      <app-notifications-filter-panel
-        [filters]="notificationFilters()"
-        [showUnreadOnly]="showUnreadOnly()"
-        [wotFilterLevel]="wotFilterLevel()"
-        (filtersChanged)="onFiltersChanged($event)"
-        (showUnreadOnlyChanged)="onUnreadOnlyChanged($event)"
-        (wotFilterLevelChanged)="onWotFilterLevelChanged($event)"
-      >
-      </app-notifications-filter-panel>
-    </app-filter-button>
-    @if (notifications().length > 0) {
+    @if (view() !== 'spam') {
+      <app-filter-button [active]="hasActiveFilters()" [tooltip]="filterTooltipLabel">
+        <app-notifications-filter-panel
+          [filters]="notificationFilters()"
+          [showUnreadOnly]="showUnreadOnly()"
+          [wotFilterLevel]="wotFilterLevel()"
+          (filtersChanged)="onFiltersChanged($event)"
+          (showUnreadOnlyChanged)="onUnreadOnlyChanged($event)"
+          (wotFilterLevelChanged)="onWotFilterLevelChanged($event)"
+        >
+        </app-notifications-filter-panel>
+      </app-filter-button>
+    }
+    @if (view() !== 'spam' && notifications().length > 0) {
       <button
         mat-icon-button
         (click)="markAllAsRead()"
@@ -97,7 +106,7 @@
         }
         <span i18n="@@notifications.refresh">Refresh</span>
       </button>
-      @if (notifications().length > 0) {
+      @if (view() !== 'spam' && notifications().length > 0) {
         <button mat-menu-item (click)="clearNotifications()">
           <mat-icon>close</mat-icon>
           <span i18n="@@notifications.clear-all">Clear All</span>
@@ -142,7 +151,7 @@
 
   <!-- Notifications Content -->
   <div class="notifications-container">
-    @if (showSystemNotifications()) {
+    @if (view() === 'system') {
       <!-- System Notifications View -->
       @if (systemNotifications().length === 0) {
         <div class="empty-state">
@@ -246,7 +255,12 @@
       }
     } @else {
       <!-- Activity Notifications View -->
-      @if (contentNotifications().length === 0 && !searchQuery()) {
+      @if (view() === 'spam' && contentNotifications().length === 0 && !searchQuery()) {
+        <div class="empty-state">
+          <mat-icon class="empty-icon">report</mat-icon>
+          <h2 i18n="@@notifications.empty.spam">No likely spam</h2>
+        </div>
+      } @else if (contentNotifications().length === 0 && !searchQuery()) {
         <div class="empty-state">
           <mat-icon class="empty-icon">people</mat-icon>
           <h2 i18n="@@notifications.empty.activity.title">No activity yet</h2>
@@ -402,6 +416,12 @@
               </button>
               <mat-menu #notificationMenu="matMenu">
                 <ng-template matMenuContent>
+                  @if (view() === 'spam') {
+                    <button mat-menu-item (click)="markAsNotSpam(notification.id)">
+                      <mat-icon>report_off</mat-icon>
+                      <span i18n="@@notifications.notSpam">Not spam</span>
+                    </button>
+                  }
                   @if (!notification.read) {
                     <button
                       mat-menu-item
@@ -431,12 +451,12 @@
               <mat-spinner diameter="24"></mat-spinner>
               <span i18n="@@notifications.loading-older">Loading older notifications...</span>
             </div>
-          } @else if (hasMoreNotifications() && contentNotifications().length >= 10) {
+          } @else if (view() !== 'spam' && hasMoreNotifications() && contentNotifications().length >= 10) {
             <div class="load-more-indicator clickable" (click)="loadMoreNotifications()">
               <mat-icon>expand_more</mat-icon>
               <span i18n="@@notifications.load-more">Load more notifications</span>
             </div>
-          } @else if (!hasMoreNotifications()) {
+          } @else if (view() !== 'spam' && !hasMoreNotifications()) {
             <div class="load-more-indicator end">
               <mat-icon>check_circle</mat-icon>
               <span i18n="@@notifications.end">You've reached the end</span>

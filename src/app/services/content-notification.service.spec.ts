@@ -4,12 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { PLATFORM_ID, provideZonelessChangeDetection, signal } from '@angular/core';
 import { ContentNotificationService } from './content-notification.service';
+import { DesktopNotificationService } from './desktop-notification.service';
 import { LoggerService } from './logger.service';
 import { NotificationService } from './notification.service';
 import { AccountRelayService } from './relays/account-relay';
 import { AccountLocalStateService } from './account-local-state.service';
 import { AccountStateService } from './account-state.service';
-import { DatabaseService } from './database.service';
+import { DatabaseService, NotificationType } from './database.service';
 import { LocalSettingsService } from './local-settings.service';
 import { UserRelayService } from './relays/user-relay';
 import { UtilitiesService } from './utilities.service';
@@ -23,6 +24,7 @@ describe('ContentNotificationService', () => {
   };
   let mockAccountLocalState: MockedObject<AccountLocalStateService>;
   let mockNotificationService: {
+    likelySpamIds: ReturnType<typeof signal<Set<string>>>;
     notifications: ReturnType<typeof signal<unknown[]>>;
     addNotification: Mock;
     removeNotification: Mock;
@@ -72,6 +74,7 @@ describe('ContentNotificationService', () => {
     mockAccountLocalState.hasProcessedFollowerNotification.mockReturnValue(false);
 
     mockNotificationService = {
+      likelySpamIds: signal(new Set<string>()),
       notifications: signal<unknown[]>([]),
       addNotification: vi.fn(),
       removeNotification: vi.fn(),
@@ -113,6 +116,7 @@ describe('ContentNotificationService', () => {
       providers: [
         provideZonelessChangeDetection(),
         ContentNotificationService,
+        { provide: DesktopNotificationService, useValue: { isDesktop: false, notifyContent: vi.fn() } },
         { provide: PLATFORM_ID, useValue: 'browser' },
         {
           provide: LoggerService,
@@ -230,6 +234,47 @@ describe('ContentNotificationService', () => {
   });
 
   describe('polling lifecycle', () => {
+    it('keeps checking every minute while the desktop window is hidden', async () => {
+      service.ngOnDestroy();
+      TestBed.resetTestingModule();
+      vi.useFakeTimers();
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+      const account = { pubkey: signal(TEST_PUBKEY_A) };
+      TestBed.configureTestingModule({
+        providers: [
+          provideZonelessChangeDetection(),
+          { provide: PLATFORM_ID, useValue: 'browser' },
+          { provide: LoggerService, useValue: { info: vi.fn(), debug: vi.fn(), error: vi.fn() } },
+          { provide: NotificationService, useValue: mockNotificationService },
+          { provide: AccountRelayService, useValue: mockAccountRelay },
+          { provide: AccountLocalStateService, useValue: mockAccountLocalState },
+          { provide: AccountStateService, useValue: account },
+          { provide: DatabaseService, useValue: mockDatabase },
+          { provide: LocalSettingsService, useValue: mockLocalSettings },
+          { provide: UserRelayService, useValue: mockUserRelayService },
+          { provide: UtilitiesService, useValue: mockUtilities },
+          { provide: DesktopNotificationService, useValue: { isDesktop: true, notifyContent: vi.fn() } },
+        ],
+      });
+      service = TestBed.inject(ContentNotificationService);
+      const check = vi.spyOn(service, 'checkForNewNotifications').mockResolvedValue();
+      try {
+        service.startPolling();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(check).toHaveBeenCalledTimes(1);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(check).toHaveBeenCalledTimes(2);
+        service.stopPolling();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(check).toHaveBeenCalledTimes(2);
+      } finally {
+        service.ngOnDestroy();
+        hidden.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
     it('should start polling on initialize', async () => {
       await service.initialize();
       expect(service.initialized()).toBe(true);
@@ -348,6 +393,51 @@ describe('ContentNotificationService', () => {
   });
 
   describe('refreshRecentNotifications', () => {
+    it('stores likely spam for review without sending a desktop alert', async () => {
+      const event = {
+        id: 'giveaway', pubkey: TEST_PUBKEY_B, created_at: Math.floor(Date.now() / 1000),
+        kind: kinds.ShortTextNote, tags: [['p', TEST_PUBKEY_A]],
+        content: 'Claim your ETH bonus!', sig: '',
+      };
+      mockNotificationService.likelySpamIds.set(new Set([`content-${NotificationType.MENTION}-giveaway`]));
+      mockAccountRelay.getMany.mockImplementation(async <T>(filter: { kinds?: number[] }) =>
+        (filter.kinds?.includes(kinds.ShortTextNote) ? [event] : []) as T[],
+      );
+      await service.initialize();
+      await service.refreshRecentNotifications();
+      expect(mockNotificationService.persistNotificationToStorage).toHaveBeenCalledWith(
+        expect.objectContaining({ eventId: event.id }),
+      );
+      expect(TestBed.inject(DesktopNotificationService).notifyContent).not.toHaveBeenCalled();
+    });
+
+    it.each(['recent', 'history'])('creates only a reply for a root-only note in %s scans', async (scan) => {
+      const now = Math.floor(Date.now() / 1000);
+      const event = {
+        id: 'root-only-reply',
+        pubkey: TEST_PUBKEY_B,
+        created_at: now - 60,
+        kind: kinds.ShortTextNote,
+        tags: [['p', TEST_PUBKEY_A], ['e', 'parent-note', '', 'root']],
+        content: 'Hello',
+        sig: '',
+      };
+      mockAccountRelay.getMany.mockImplementation(async <T>(filter: { kinds?: number[] }) =>
+        (filter.kinds?.includes(kinds.ShortTextNote) ? [event] : []) as T[],
+      );
+      await service.initialize();
+
+      if (scan === 'recent') {
+        await service.refreshRecentNotifications();
+      } else {
+        await service.checkForOlderNotifications(now - 3600, now);
+      }
+
+      expect(mockNotificationService.addNotification).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: NotificationType.REPLY, eventId: event.id }),
+      );
+    });
+
     it('should look back the specified number of days', async () => {
       await service.initialize();
       await service.refreshRecentNotifications(3);

@@ -1,6 +1,6 @@
 {
   "name": "nostria",
-  "version": "4.1.73",
+  "version": "4.1.82",
   "scripts": {
     "ng": "ng",
     "start": "ng serve --host 0.0.0.0 --port 4200",
@@ -124,6 +124,7 @@
     "@scure/bip39": "2.3.0",
     "@tauri-apps/api": "2.11.1",
     "@tauri-apps/plugin-deep-link": "^2.4.9",
+    "@tauri-apps/plugin-notification": "2.4.0",
     "@tauri-apps/plugin-opener": "2.5.4",
     "@tauri-apps/plugin-updater": "2.10.1",
     "@types/multer": "^2.2.0",

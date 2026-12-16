@@ -2,8 +2,10 @@ import '@angular/compiler';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Event } from 'nostr-tools';
 
 import { UserRelayService } from './user-relay';
+import { DEFAULT_ACCOUNT_RELAY } from './default-account-relays';
 import { DiscoveryRelayService } from './discovery-relay';
 import { LoggerService } from '../logger.service';
 import { RelaysService } from './relays';
@@ -166,6 +168,26 @@ describe('UserRelayService', () => {
       ['wss://user-relay-a'],
       { authors: ['author-pubkey'], kinds: [1] }
     );
+  });
+
+  it('finds article comments across author, account and default relays without duplicates', async () => {
+    const article: Event = {
+      id: 'revised-article', kind: 30023, pubkey: 'author', tags: [['d', 'udp-nostr']],
+      content: '', created_at: 1786662083, sig: '',
+    };
+    const comment = { ...article, id: 'comment', kind: 1111, tags: [['A', '30023:author:udp-nostr']] };
+    poolQueryMock.mockResolvedValue([comment, comment]);
+
+    const page = { kinds: [1111, 1], limit: 20, until: 1786662084 };
+    const comments = await service.getAddressableComments(article, page);
+
+    expect(ensureRelaysForPubkeyMock).toHaveBeenCalledWith(article.pubkey);
+    expect(poolQueryMock).toHaveBeenCalledWith(
+      expect.arrayContaining(['wss://user-relay-a', 'wss://account-relay', DEFAULT_ACCOUNT_RELAY]),
+      { ...page, '#A': ['30023:author:udp-nostr'] },
+      expect.any(Number),
+    );
+    expect(comments).toEqual([comment]);
   });
 
   it('collects COUNT relays from the full author set plus known COUNT-capable relays', async () => {

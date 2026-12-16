@@ -2,15 +2,22 @@ import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSelectModule } from '@angular/material/select';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { LocalSettingsService, MaxTaggedAccountsFilter } from '../../../services/local-settings.service';
 
 @Component({
   selector: 'app-setting-notification-spam-filter',
-  imports: [FormsModule, MatFormFieldModule, MatSelectModule],
+  imports: [FormsModule, MatFormFieldModule, MatSelectModule, MatSlideToggleModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="setting-section">
       <h2 i18n="@@settings.notification-spam-filter.title">Notification Spam Filter</h2>
+      <mat-slide-toggle
+        [checked]="localSettings.filterSuspiciousNotifications()"
+        (change)="localSettings.updateSettings({ filterSuspiciousNotifications: $event.checked })"
+        i18n="@@settings.notification-spam-filter.local"
+      >Move suspicious replies and mentions to “Likely spam”</mat-slide-toggle>
+
       <p i18n="@@settings.notification-spam-filter.description">
         Filter out notifications from events that tag too many accounts. Spammers often mass-tag users to get attention.
       </p>

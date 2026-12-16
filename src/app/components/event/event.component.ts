@@ -549,8 +549,8 @@ export class EventComponent implements AfterViewInit, OnDestroy {
   private readonly CONTENT_LENGTH_THRESHOLD = 500;
 
   // Regex patterns for detecting media content
-  private readonly IMAGE_REGEX = /(https?:\/\/[^\s]+\.(jpg|jpeg|png|gif|webp)(\?[^\s]*)?)/gi;
-  private readonly VIDEO_REGEX = /(https?:\/\/[^\s]+\.(mp4|webm|mov|avi|wmv|flv|mkv)(\?[^\s]*)?)/gi;
+  private readonly IMAGE_REGEX = /(https?:\/\/[^\s]+\.(jpg|jpeg|png|gif|webp|avif)(\?[^\s]*)?)/gi;
+  private readonly VIDEO_REGEX = /(https?:\/\/[^\s]+\.(mp4|webm|mov|avi(?!f)|wmv|flv|mkv)(\?[^\s]*)?)/gi;
 
   // Helper to check if content contains media (images or videos)
   private contentHasMedia(content: string): boolean {
@@ -583,8 +583,8 @@ export class EventComponent implements AfterViewInit, OnDestroy {
     const urls: string[] = [];
 
     // Simple regex patterns to extract content
-    const imageRegex = /(https?:\/\/[^\s]+\.(jpg|jpeg|png|gif|webp)(\?[^\s]*)?)/gi;
-    const videoRegex = /(https?:\/\/[^\s]+\.(mp4|webm|mov|ogg|m4v|mkv|avi)(\?[^\s]*)?)/gi;
+    const imageRegex = /(https?:\/\/[^\s]+\.(jpg|jpeg|png|gif|webp|avif)(\?[^\s]*)?)/gi;
+    const videoRegex = /(https?:\/\/[^\s]+\.(mp4|webm|mov|ogg|m4v|mkv|avi(?!f))(\?[^\s]*)?)/gi;
     const urlRegex = /https?:\/\/[^\s<]+/gi;
 
     // Track seen URLs to avoid duplicates

@@ -133,7 +133,32 @@ export function ensurePodcastsMenuItem(menuItems: MenuItemConfig[]): MenuItemCon
  */
 export type MaxTaggedAccountsFilter = 'none' | 10 | 50 | 100 | 200;
 
+export interface DesktopNotificationSettings {
+  enabled: boolean;
+  messages: boolean;
+  mentions: boolean;
+  replies: boolean;
+  reposts: boolean;
+  reactions: boolean;
+  zaps: boolean;
+  showPreview: boolean;
+  whenFocused: boolean;
+}
+
+export const DEFAULT_DESKTOP_NOTIFICATIONS: DesktopNotificationSettings = {
+  enabled: false,
+  messages: true,
+  mentions: true,
+  replies: true,
+  reposts: false,
+  reactions: false,
+  zaps: true,
+  showPreview: false,
+  whenFocused: false,
+};
+
 export interface LocalSettings {
+  desktopNotifications: DesktopNotificationSettings;
   menuOpen: boolean;
   menuExpanded: boolean;
   locale: string;
@@ -164,6 +189,7 @@ export interface LocalSettings {
    * 'none' means no filtering.
    */
   maxTaggedAccountsFilter: MaxTaggedAccountsFilter;
+  filterSuspiciousNotifications: boolean;
   /** Default reaction emoji sent on single-tap. Empty string means open picker instead. */
   defaultReactionEmoji: string;
   /** Show the article editor formatting toolbar above the body editor. */
@@ -176,11 +202,10 @@ export interface LocalSettings {
   chatWidgetEnabled: boolean;
   /** Whether optional analytics collection is enabled app-wide on this device. */
   analyticsEnabled: boolean;
-  /** Enable the experimental rich note editor experience. */
-  noteEditorNewExperience: boolean;
 }
 
 const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
+  desktopNotifications: { ...DEFAULT_DESKTOP_NOTIFICATIONS },
   menuOpen: false,
   menuExpanded: true,
   locale: 'en',
@@ -203,13 +228,13 @@ const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
   menuItems: [], // Empty means use default order
   contentFilter: { ...DEFAULT_CONTENT_FILTER },
   maxTaggedAccountsFilter: 100, // Filter mass-tagging by default
+  filterSuspiciousNotifications: true,
   defaultReactionEmoji: '+', // Default reaction sent on single-tap
   articleEditorShowToolbar: true,
   articleEditorMediaOptimization: 'balanced',
   lockScreenRotation: false,
   chatWidgetEnabled: true,
   analyticsEnabled: false,
-  noteEditorNewExperience: false,
 };
 
 /**
@@ -259,6 +284,7 @@ export class LocalSettingsService {
   readonly menuItems = computed(() => this.settings().menuItems);
   readonly contentFilter = computed(() => this.settings().contentFilter ?? DEFAULT_CONTENT_FILTER);
   readonly maxTaggedAccountsFilter = computed(() => this.settings().maxTaggedAccountsFilter ?? 100);
+  readonly filterSuspiciousNotifications = computed(() => this.settings().filterSuspiciousNotifications);
   readonly defaultReactionEmoji = computed(() => this.settings().defaultReactionEmoji ?? '❤️');
   readonly articleEditorShowToolbar = computed(
     () => this.settings().articleEditorShowToolbar ?? true,
@@ -268,9 +294,6 @@ export class LocalSettingsService {
   );
   readonly lockScreenRotation = computed(() => this.settings().lockScreenRotation ?? false);
   readonly analyticsEnabled = computed(() => this.settings().analyticsEnabled ?? false);
-  readonly noteEditorNewExperience = computed(
-    () => this.settings().noteEditorNewExperience ?? false,
-  );
 
   /** Default menu item IDs in order (used when no custom config is set) */
   private readonly defaultMenuIds = [...DEFAULT_MENU_ITEM_IDS];
@@ -413,6 +436,10 @@ export class LocalSettingsService {
           // Default autoRelayAuth to true for users who don't have this property yet
           // so AUTH-gated relays (NIP-17 inboxes, NIP-29 groups) work out of the box.
           autoRelayAuth: stored.autoRelayAuth !== undefined ? stored.autoRelayAuth : true,
+          desktopNotifications: {
+            ...DEFAULT_DESKTOP_NOTIFICATIONS,
+            ...stored.desktopNotifications,
+          },
           // Ensure contentFilter exists for existing users
           contentFilter: {
             ...DEFAULT_CONTENT_FILTER,
@@ -768,13 +795,6 @@ export class LocalSettingsService {
    */
   setAnalyticsEnabled(analyticsEnabled: boolean): void {
     this.updateSettings({ analyticsEnabled });
-  }
-
-  /**
-   * Set experimental note editor experience preference.
-   */
-  setNoteEditorNewExperience(noteEditorNewExperience: boolean): void {
-    this.updateSettings({ noteEditorNewExperience });
   }
 
   /**

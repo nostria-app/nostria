@@ -146,8 +146,9 @@ export class NotificationsComponent implements OnInit, OnDestroy {
   searchQuery = signal('');
   // Whether to show the search input
   showSearch = signal(false);
-  // Whether to show system notifications view
-  showSystemNotifications = signal(false);
+  readonly view = signal<'activity' | 'system' | 'spam'>('activity');
+  readonly viewIcons = { activity: 'notifications', system: 'priority', spam: 'report' };
+  readonly likelySpamIds = this.notificationService.likelySpamIds;
   // Whether to show only unread notifications
   showUnreadOnly = signal(false);
   // Web of Trust rank filter level
@@ -253,7 +254,7 @@ export class NotificationsComponent implements OnInit, OnDestroy {
         NOTIFICATION_FILTERS_KEY,
         JSON.stringify({
           filters,
-          showSystemNotifications: this.showSystemNotifications(),
+          showSystemNotifications: this.view() === 'system',
           showUnreadOnly: this.showUnreadOnly(),
           wotFilterLevel: this.wotFilterLevel(),
         }),
@@ -301,7 +302,7 @@ export class NotificationsComponent implements OnInit, OnDestroy {
     // force virtual viewport to recalculate and repaint recycled rows.
     effect(() => {
       this.twoColumnLayout.hasRightContent();
-      this.showSystemNotifications();
+      this.view();
 
       untracked(() => {
         this.scheduleViewportRefresh();
@@ -325,6 +326,8 @@ export class NotificationsComponent implements OnInit, OnDestroy {
   });
 
   private notificationsForTrustPreload = computed(() => {
+    if (this.view() === 'spam') return [];
+    const spamIds = this.likelySpamIds();
     const filters = this.notificationFilters();
     const mutedAccountsSet = new Set(this.accountState.mutedAccounts());
     const query = this.searchQuery().toLowerCase().trim();
@@ -336,6 +339,7 @@ export class NotificationsComponent implements OnInit, OnDestroy {
 
     return this.notifications()
       .filter((notification) => {
+        if (spamIds.has(notification.id)) return false;
         const filterType =
           notification.type === NotificationType.FOLLOWER_SUMMARY
             ? NotificationType.NEW_FOLLOWER
@@ -512,6 +516,8 @@ export class NotificationsComponent implements OnInit, OnDestroy {
   });
 
   contentNotifications = computed(() => {
+    const reviewSpam = this.view() === 'spam';
+    const spamIds = this.likelySpamIds();
     const filters = this.notificationFilters();
     const mutedAccounts = this.accountState.mutedAccounts();
     const followingList = this.accountState.followingList();
@@ -525,6 +531,14 @@ export class NotificationsComponent implements OnInit, OnDestroy {
 
     return this.notifications()
       .filter((n) => {
+        if (spamIds.has(n.id) !== reviewSpam) return false;
+        if (reviewSpam) {
+          // Allow review regardless of the inbox's type, unread and trust filters.
+          const note = n as ContentNotification;
+          return !mutedAccountsSet.has(note.authorPubkey) &&
+            (!query || this.matchesSearchQuery(note, query));
+        }
+
         // Filter by notification type
         // FOLLOWER_SUMMARY follows the NEW_FOLLOWER filter toggle
         const filterType =
@@ -609,6 +623,7 @@ export class NotificationsComponent implements OnInit, OnDestroy {
 
   // Count unread content notifications
   newNotificationCount = computed(() => {
+    if (this.view() === 'spam') return 0;
     const contentNotifs = this.contentNotifications();
     const clearedAt = this.clearedAtTimestamp();
     return contentNotifs.filter((n) => !n.read && this.isNewerThanReadWatermark(n, clearedAt))
@@ -697,7 +712,7 @@ export class NotificationsComponent implements OnInit, OnDestroy {
             ...this.defaultNotificationFilters,
             ...parsed.filters,
           });
-          this.showSystemNotifications.set(parsed.showSystemNotifications ?? false);
+          this.view.set(parsed.showSystemNotifications ? 'system' : 'activity');
           this.showUnreadOnly.set(parsed.showUnreadOnly ?? false);
           this.wotFilterLevel.set(
             this.isWotFilterLevel(parsed.wotFilterLevel) ? parsed.wotFilterLevel : 'off',
@@ -926,11 +941,16 @@ export class NotificationsComponent implements OnInit, OnDestroy {
     this.notificationService.removeNotification(id);
   }
 
+  markAsNotSpam(id: string): void {
+    this.notificationService.markAsNotSpam(id);
+  }
+
   markAsRead(id: string): void {
     const notification = this.notifications().find((n) => n.id === id);
     if (
       notification &&
       !notification.read &&
+      this.view() !== 'spam' &&
       this.isContentNotification(notification.type) &&
       this.clearedAtTimestamp() <= 0
     ) {
@@ -1526,7 +1546,7 @@ export class NotificationsComponent implements OnInit, OnDestroy {
    * Load older notifications by extending the lookback period
    */
   async loadMoreNotifications(): Promise<void> {
-    if (this.isLoadingMore() || !this.hasMoreNotifications()) {
+    if (this.view() === 'spam' || this.isLoadingMore() || !this.hasMoreNotifications()) {
       return;
     }
 
@@ -1578,10 +1598,6 @@ export class NotificationsComponent implements OnInit, OnDestroy {
    */
   onFiltersChanged(changes: Partial<Record<NotificationType, boolean>>): void {
     this.notificationFilters.update((current) => ({ ...current, ...changes }));
-  }
-
-  setNotificationsView(show: boolean): void {
-    this.showSystemNotifications.set(show);
   }
 
   /**

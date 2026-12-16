@@ -70,6 +70,13 @@ export class CommandPaletteDialogComponent implements AfterViewInit, OnDestroy {
   isTranscribing = signal(false);
 
   commands: Command[] = [
+    {
+      id: 'scheduled-posts',
+      label: $localize`:@@scheduled.title:Scheduled posts`,
+      icon: 'schedule_send',
+      action: () => { void this.eventService.createNote({ initialPanel: 'scheduled-posts' }); },
+      keywords: ['scheduled', 'posts', 'queue', 'pending', 'schedule'],
+    },
     // Navigation - Core Features
     {
       id: 'nav-home',
@@ -130,6 +137,13 @@ export class CommandPaletteDialogComponent implements AfterViewInit, OnDestroy {
       icon: 'notifications',
       action: () => this.router.navigate(['/notifications']),
       keywords: ['notifications', 'alerts', 'mentions', 'replies', 'activity']
+    },
+    {
+      id: 'nav-notification-settings',
+      label: $localize`:@@notifications.desktop.settings-title:Notification Settings`,
+      icon: 'notifications_active',
+      action: () => this.router.navigate(['/notifications/settings']),
+      keywords: ['notifications', 'desktop', 'native', 'push', 'permission', 'alerts']
     },
     {
       id: 'nav-discover',
@@ -649,6 +663,15 @@ export class CommandPaletteDialogComponent implements AfterViewInit, OnDestroy {
       icon: 'close',
       action: () => this.runesSettings.clearOpenRunes(),
       keywords: ['runes', 'close', 'pin', 'unpin', 'sidebar']
+    },
+    {
+      id: 'toggle-right-sidebar',
+      label: 'Toggle Right Sidebar',
+      icon: 'view_sidebar',
+      action: () => {
+        void this.settings.toggleRightSidebar();
+      },
+      keywords: ['runes', 'sidebar', 'right sidebar', 'favorites', 'toggle sidebar', 'rune bar', 'show sidebar', 'hide sidebar']
     },
     {
       id: 'runes-toggle-sidebar-widget',

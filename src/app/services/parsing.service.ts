@@ -401,10 +401,11 @@ export class ParsingService implements OnDestroy {
     // Media regexes: lookahead also matches uppercase letter (start of new word without space)
     // This handles cases like "...file.mp4Curious about..." where text follows without whitespace
     const imageRegex =
-      /(https?:\/\/[^\s##]+\.(jpg|jpeg|png|gif|webp)(\?[^\s##]*)?(?=\s|##LINEBREAK##|$|[A-Z]))/gi;
+      /(https?:\/\/[^\s##]+\.(jpg|jpeg|png|gif|webp|avif)(\?[^\s##]*)?(?=\s|##LINEBREAK##|$|[A-Z]))/gi;
     const audioRegex = /(https?:\/\/[^\s##]+\.(mp3|mpga|mp2|wav|ogg|oga|opus|m4a|aac|flac|weba)(\?[^\s##]*)?(?=\s|##LINEBREAK##|$|[A-Z]))/gi;
+    // The case-insensitive [A-Z] lookahead also accepts the final "f" in .avif.
     const videoRegex =
-      /(https?:\/\/[^\s##]+\.(mp4|webm|mov|avi|wmv|flv|mkv|qt)(\?[^\s##]*)?(?=\s|##LINEBREAK##|$|[A-Z]))/gi;
+      /(https?:\/\/[^\s##]+\.(mp4|webm|mov|avi(?!f)|wmv|flv|mkv|qt)(\?[^\s##]*)?(?=\s|##LINEBREAK##|$|[A-Z]))/gi;
     const pdfRegex = /(https?:\/\/[^\s##]+\.pdf(\?[^\s##]*)?(?=\s|##LINEBREAK##|$|[A-Z]))/gi;
     const blobImageRegex = /(blob:[^\s##]+#nostria-image)(?=\s|##LINEBREAK##|$)/g;
     const blobAudioRegex = /(blob:[^\s##]+#nostria-audio)(?=\s|##LINEBREAK##|$)/g;

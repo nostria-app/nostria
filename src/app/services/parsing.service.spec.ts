@@ -98,6 +98,27 @@ describe('ParsingService', () => {
     });
   });
 
+  it('parses a standalone AVIF photo as one complete image', async () => {
+    const url = 'https://mdn.github.io/shared-assets/images/examples/balloons-landscape.avif';
+
+    const { tokens } = await service.parseContent(url);
+
+    expect(tokens).toMatchObject([{ type: 'image', content: url }]);
+  });
+
+  it('keeps AVIF and AVI URLs distinct across lines and preserves query strings', async () => {
+    const image = 'https://example.com/photo.AVIF?size=large';
+    const video = 'https://example.com/clip.avi?download=1';
+
+    const { tokens } = await service.parseContent(`${image}\n${video}`);
+
+    expect(tokens).toMatchObject([
+      { type: 'image', content: image },
+      { type: 'linebreak' },
+      { type: 'video', content: video },
+    ]);
+  });
+
   it('does not link ignored bare domains', async () => {
     const result = await service.parseContent('Talk to andrzej.btc about it');
 
