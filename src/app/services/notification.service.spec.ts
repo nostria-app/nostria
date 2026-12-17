@@ -74,6 +74,14 @@ describe('NotificationService event consolidation', () => {
     '⚡ Claim your ETH Bonus! Instant payout',
     'ETH Airdrop is live! Connect your wallet',
     '💎 Free ＥＴＨ Drop is LIVE. See if you qualify',
+    '🔥 ETH Reward Alert: Instant check for active Ethereum wallets. Claim no…',
+    '🪂 Live ETH Airdrop! Instant check for active Ethereum wallets. Participate…',
+    '🚨 Wallet Snapshot Ready: Verify your on-chain activity to claim your alloc…',
+    '💎 Free ETH Drop is LIVE. Instant check for active Ethereum wallets. Verify…',
+    '🚨 Wallet Snapshot Ready: Instant check for active Ethereum wallets. Clai…',
+    '🎁 Exclusive ETH Giveaway: Verify your on-chain activity to claim your allo…',
+    '🚨 Wallet Snapshot Ready: Check if your wallet qualifies for the latest rew…',
+    '🎁 Exclusive ETH Giveaway: Instant check for active Ethereum wallets. Sc…',
   ])('hides the pitch "%s" unless the author is followed', message => {
     const reply = note(NotificationType.REPLY, { message });
     service.addNotification(reply);
@@ -93,11 +101,31 @@ describe('NotificationService event consolidation', () => {
       'ETH drop was steep today. Check your limit orders.',
       'Ethereum rewards are down. Check your validator.',
       'Check your bitcoin wallet, I sent you a few sats.',
+      'Wallet snapshot ready. Check your backup before restoring it.',
+      'ETH reward alert settings changed. Check your validator dashboard.',
+      'Exclusive ETH giveaway: verify your on-chain activity to claim your allocation. Fake!',
+      'Wallet snapshot ready: instant check for active Ethereum wallets. Beware of phishing.',
     ];
     messages.forEach((message, i) => service.addNotification(
       note(NotificationType.MENTION, { message, id: String(i), eventId: String(i) }),
     ));
     service.addNotification(note(NotificationType.REACTION, { message: 'Claim your ETH bonus!' }));
+    expect(service.likelySpamIds().size).toBe(0);
+  });
+
+  it.each(['Early access', 'ETH Reward Alert'])('matches a repeated wallet pitch under "%s"', title => {
+    const first = note(NotificationType.MENTION, {
+      message: 'New distribution! Instant check for active Ethereum wallets. Participate today.',
+    });
+    const second = note(NotificationType.REPLY, {
+      authorPubkey: 'other',
+      metadata: { content: `🎉 ${title}: Instant check for active Ethereum wallets. Scan now.` },
+    });
+    service.addNotification(first);
+    expect(service.likelySpamIds().size).toBe(0);
+    service.addNotification(second);
+    expect(service.likelySpamIds()).toEqual(new Set([first.id, second.id]));
+    followingList.set([second.authorPubkey]);
     expect(service.likelySpamIds().size).toBe(0);
   });
 

@@ -4,14 +4,20 @@ const CAMPAIGN_WINDOW_MS = 24 * 60 * 60 * 1000;
 const asset = /\b(?:eth|ethereum|btc|bitcoin|sol|solana|usdt|usdc|xrp|bnb|crypto|token)\b/;
 const offer = /\b(?:air ?drop|giveaway|bonus|free|rewards?)\b/;
 const giveaway = `${asset.source} (?:air ?drop|drop|giveaway|bonus|rewards?)\\b`;
-const pitch = /(?:claim|redeem|collect)(?: your)?|live/;
+const pitch = /(?:claim|redeem|collect)(?: your)?|live|exclusive/;
 const directOffer = new RegExp(`^(?:free |(?:${pitch.source}) (?:free )?)${giveaway}`);
 const liveOffer = new RegExp(`^${giveaway} is live\\b`);
+const walletAlert = new RegExp(`^(?:${giveaway} alert|wallet snapshot (?:is )?ready)\\b`);
+const walletPitch = new RegExp(
+  `\\b(?:instant check for active (?:${asset.source} )?wallets?` +
+  '|verify your on chain activity to claim' +
+  '|(?:check|see) if your wallet qualifies)\\b',
+);
 const invitation = /\b(?:claim|redeem|collect|connect your wallet|(?:check|see) (?:if|your)|verify eligibility)\b/;
 const warning = /\b(?:scams?|spam|phishing|fake|fraud|beware|avoid|warning|never|don t|do not)\b/;
 
 // Only inspect the bounded local preview. Never resolve a link or fetch a profile to classify it.
-function classify(note: ContentNotification): 'giveaway' | { template: string } | null {
+function classify(note: ContentNotification): { giveaway: boolean; template?: string } | null {
   const content = note.metadata?.content || note.message;
   if (typeof content !== 'string') return null;
 
@@ -21,15 +27,27 @@ function classify(note: ContentNotification): 'giveaway' | { template: string } 
     .replace(/(?:nostr:)?(?:npub|nprofile|nevent|note)1[a-z0-9]+/g, ' ')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
-  if (!invitation.test(text) || warning.test(text)) return null;
+  if (warning.test(text)) return null;
+
+  const walletMatch = walletPitch.exec(text);
+  if (!walletMatch && !invitation.test(text)) return null;
 
   // Match the opening offer as a phrase so unrelated words elsewhere don't add up to spam.
-  if (directOffer.test(text) || liveOffer.test(text)) return 'giveaway';
+  const knownOffer = directOffer.test(text) || liveOffer.test(text);
+  if (walletMatch) {
+    // Keep the pitch even for known offers so a second author rotating the headline
+    // can be recognized when the link is missing or truncated.
+    return {
+      giveaway: knownOffer || walletAlert.test(text),
+      template: `wallet:${walletMatch[0]}`,
+    };
+  }
+  if (knownOffer) return { giveaway: true };
 
   // Weaker solicitations need a link and independent repetition. Ignore rotating
   // referral URLs, amounts, mentions, punctuation, and emoji when comparing copies.
   if (withoutLinks !== normalized && text.length >= 24 && (offer.test(text) || asset.test(text))) {
-    return { template: text.replace(/\d+/g, '#') };
+    return { giveaway: false, template: text.replace(/\d+/g, '#') };
   }
   return null;
 }
@@ -55,9 +73,8 @@ export function findLikelySpam(
       result = classify(note);
       classifications.set(note, result);
     }
-    if (result === 'giveaway') {
-      if (!note.spamDismissed) ids.add(note.id);
-    } else if (result) {
+    if (result?.giveaway && !note.spamDismissed) ids.add(note.id);
+    if (result?.template) {
       const key = `${note.recipientPubkey ?? ''}:${result.template}`;
       const group = campaigns.get(key);
       if (group) group.push(note);
