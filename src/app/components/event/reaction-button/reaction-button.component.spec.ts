@@ -366,6 +366,40 @@ describe('ReactionButtonComponent', () => {
       expect(sendDefaultReactionSpy).toHaveBeenCalled();
     });
 
+    it('selects an emoji when a captured touch drags beyond the tap tolerance', () => {
+      const add = vi.spyOn(component, 'addReaction').mockResolvedValue(undefined);
+      const button: HTMLButtonElement = fixture.nativeElement.querySelector('.reaction-button-trigger');
+      const touch = { pointerType: 'touch', clientX: 10, clientY: 120 };
+      button.dispatchEvent(createPointerEvent('pointerdown', touch));
+      vi.advanceTimersByTime(600);
+      fixture.detectChanges();
+      const bar: HTMLElement = fixture.nativeElement.querySelector('.touch-quick-select-bar');
+      const drag = { ...touch, clientX: bar.getBoundingClientRect().left + 24, clientY: 50 };
+      button.dispatchEvent(createPointerEvent('pointermove', drag));
+      button.dispatchEvent(createPointerEvent('pointerup', drag));
+      button.click();
+
+      expect(component.touchQuickSelectVisible()).toBe(false);
+      expect(add).toHaveBeenCalledExactlyOnceWith(component.touchQuickSelectItems()[0].emoji, false);
+      expect(reactionService.addLike).not.toHaveBeenCalled();
+    });
+
+    it('allows the next click after a cancelled touch and ignores the tap compatibility click', () => {
+      const send = vi.spyOn(component, 'sendDefaultReaction').mockImplementation(() => {});
+      const touch = { pointerType: 'touch' };
+      component.onPointerDown(createPointerEvent('pointerdown', touch));
+      component.onPointerCancel();
+      component.onPointerDown(createPointerEvent('pointerdown'));
+      component.onPointerUp(createPointerEvent('pointerup'));
+      component.onClick(new MouseEvent('click'));
+      expect(send).toHaveBeenCalledTimes(1);
+
+      component.onPointerDown(createPointerEvent('pointerdown', touch));
+      component.onPointerUp(createPointerEvent('pointerup', touch));
+      component.onClick(new MouseEvent('click'));
+      expect(send).toHaveBeenCalledTimes(2);
+    });
+
     it('should open menu on long press', () => {
       const openMenuSpy = vi.spyOn(component, 'openMenu');
 

@@ -2,6 +2,7 @@ import { effect, inject, signal, computed, Service } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 import { MediaItem, OnInitialized, Playlist, PodcastProgress } from '../interfaces';
+import { getYouTubeVideoId } from '../utils/url-cleaner';
 import { UtilitiesService } from './utilities.service';
 import { ApplicationService } from './application.service';
 import { LocalStorageService } from './local-storage.service';
@@ -1766,16 +1767,13 @@ export class MediaPlayerService implements OnInitialized {
         return this._youtubeUrlCache.get(cacheKey)!;
       }
 
-      // Regex supports: youtube.com/watch?v=ID, youtu.be/ID, youtube.com/shorts/ID, youtube.com/live/ID
-      // Handles YouTube subdomains (e.g., www., music.)
-      const regex = /(?:(?:[a-zA-Z0-9-]+\.)?youtube\.com\/watch\?v=|(?:[a-zA-Z0-9-]+\.)?youtube\.com\/shorts\/|(?:[a-zA-Z0-9-]+\.)?youtube\.com\/live\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/;
-      const match = url.match(regex);
+      const videoId = getYouTubeVideoId(url);
 
       let embedUrl: SafeResourceUrl;
 
       // Consider &controls=0 in the future, but needs tracker.
-      if (match && match[1]) {
-        const baseEmbedUrl = `https://www.youtube.com/embed/${match[1]}?enablejsapi=1&rel=0&iv_load_policy=3&modestbranding=1`;
+      if (videoId) {
+        const baseEmbedUrl = `https://www.youtube.com/embed/${videoId}?enablejsapi=1&rel=0&iv_load_policy=3&modestbranding=1`;
         const finalUrl = query ? `${baseEmbedUrl}&${query}` : baseEmbedUrl;
         embedUrl = this.sanitizer.bypassSecurityTrustResourceUrl(finalUrl);
       } else {

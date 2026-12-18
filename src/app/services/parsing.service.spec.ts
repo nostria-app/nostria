@@ -67,6 +67,32 @@ describe('ParsingService', () => {
     service?.ngOnDestroy();
   });
 
+  it.each([
+    ['https://www.youtube.com/watch?v=dQw4w9WgXcQ', false],
+    ['https://m.youtube.com/watch?feature=share&v=dQw4w9WgXcQ&t=12', false],
+    ['https://youtu.be/dQw4w9WgXcQ?si=share', false],
+    ['https://youtube.com/live/dQw4w9WgXcQ#t=20', false],
+    ['https://youtube.com/embed/dQw4w9WgXcQ', false],
+    ['https://youtube.com/shorts/dQw4w9WgXcQ', true],
+  ])('renders a single video preview for %s surrounded by punctuation', async (url, short) => {
+    const { tokens } = await service.parseContent(`See (${url}).`);
+    expect(tokens.map(token => token.type)).toEqual(['text', 'youtube', 'text']);
+    expect(tokens[1]).toMatchObject({
+      content: url, youtubeId: 'dQw4w9WgXcQ', isYouTubeShort: short, processedUrl: url,
+    });
+    expect(tokens[2].content).toBe(').');
+  });
+
+  it('recognizes bare video links after linebreaks without embedding lookalikes', async () => {
+    const { tokens } = await service.parseContent(
+      'Watch\nyoutu.be/dQw4w9WgXcQ\nhttps://notyoutube.com/watch?v=dQw4w9WgXcQ ' +
+      'https://example.org/?next=https://youtu.be/dQw4w9WgXcQ https://youtu.be/dQw4w9WgXcQx'
+    );
+    expect(tokens.filter(token => token.type === 'youtube').map(token => token.content))
+      .toEqual(['https://youtu.be/dQw4w9WgXcQ']);
+    expect(tokens.filter(token => token.type === 'url')).toHaveLength(3);
+  });
+
   it('parses hyphenated custom emoji shortcodes from event tags', async () => {
     const result = await service.parseContent(
       'Hello :wisp-cute: world',

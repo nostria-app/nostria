@@ -186,6 +186,28 @@ export function normalizePreviewUrl(url: string): string {
   return isXStatusUrl(cleanedUrl) ? normalizeXStatusUrl(cleanedUrl) : cleanedUrl;
 }
 
+export function getYouTubeVideoId(url: string): string | null {
+  if (!/youtu(?:be\.com|\.be)\//i.test(url)) return null;
+
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+    const host = parsed.hostname;
+    let id: string | null;
+    if (host === 'youtu.be' || host === 'www.youtu.be') {
+      id = parsed.pathname.slice(1).replace(/\/$/, '');
+    } else if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
+      id = parsed.pathname === '/watch'
+        ? parsed.searchParams.get('v')
+        : parsed.pathname.match(/^\/(?:embed|shorts|live)\/([^/]+)\/?$/)?.[1] ?? null;
+    } else {
+      return null;
+    }
+    return id && /^[\w-]{11}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Clean tracking parameters from all URLs in a text string
  * @param text The text containing URLs

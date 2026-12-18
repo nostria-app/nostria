@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common';
 import { inject, Service } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
-import { isXStatusUrl, normalizePreviewUrl } from '../utils/url-cleaner';
+import { getYouTubeVideoId, isXStatusUrl, normalizePreviewUrl } from '../utils/url-cleaner';
 
 export interface OpenGraphData {
   url: string;
@@ -144,11 +144,7 @@ export class OpenGraphService {
   }
 
   private enrichYouTubePreview(metadata: OpenGraphData, normalizedUrl: string): OpenGraphData {
-    if (!this.isYouTubeUrl(normalizedUrl)) {
-      return metadata;
-    }
-
-    const youtubeId = this.extractYouTubeVideoId(normalizedUrl);
+    const youtubeId = getYouTubeVideoId(normalizedUrl);
     if (!youtubeId) {
       return metadata;
     }
@@ -164,11 +160,7 @@ export class OpenGraphService {
   }
 
   private createYouTubeFallbackPreview(url: string): OpenGraphData | null {
-    if (!this.isYouTubeUrl(url)) {
-      return null;
-    }
-
-    const youtubeId = this.extractYouTubeVideoId(url);
+    const youtubeId = getYouTubeVideoId(url);
     if (!youtubeId) {
       return null;
     }
@@ -216,20 +208,6 @@ export class OpenGraphService {
       loading: false,
       error: false,
     };
-  }
-
-  private isYouTubeUrl(url: string): boolean {
-    try {
-      const hostname = new URL(url).hostname.toLowerCase();
-      return hostname === 'youtu.be' || hostname.endsWith('.youtu.be') || hostname === 'youtube.com' || hostname.endsWith('.youtube.com');
-    } catch {
-      return false;
-    }
-  }
-
-  private extractYouTubeVideoId(url: string): string | null {
-    const match = url.match(/(?:(?:[a-zA-Z0-9-]+\.)?youtube\.com\/(?:watch\?v=|shorts\/|live\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-    return match?.[1] || null;
   }
 
   private getYouTubeThumbnailUrl(videoId: string): string {

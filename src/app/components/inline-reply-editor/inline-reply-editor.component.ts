@@ -881,16 +881,7 @@ export class InlineReplyEditorComponent implements AfterViewInit, OnDestroy {
   openFileDialog(): void {
     if (!this.fileInput?.nativeElement) return;
 
-    if (!this.hasConfiguredMediaServers()) {
-      this.showMediaServerWarning();
-      return;
-    }
-
     this.fileInput.nativeElement.click();
-  }
-
-  private hasConfiguredMediaServers(): boolean {
-    return this.mediaService.mediaServers().length > 0;
   }
 
   private showMediaServerWarning(): void {
@@ -912,7 +903,7 @@ export class InlineReplyEditorComponent implements AfterViewInit, OnDestroy {
   }
 
   async openMediaChooser(): Promise<void> {
-    if (!this.hasConfiguredMediaServers()) {
+    if (!(await this.mediaService.ensureMediaServersLoaded()).length) {
       this.showMediaServerWarning();
       return;
     }
@@ -1013,16 +1004,15 @@ export class InlineReplyEditorComponent implements AfterViewInit, OnDestroy {
   private async uploadFiles(files: File[]): Promise<void> {
     if (files.length === 0) return;
 
-    if (!this.hasConfiguredMediaServers()) {
-      this.showMediaServerWarning();
-      return;
-    }
-
     this.isUploading.set(true);
     this.uploadStatus.set('Preparing upload...');
 
     try {
-      await this.mediaService.load();
+      const servers = await this.mediaService.ensureMediaServersLoaded();
+      if (servers.length === 0) {
+        this.showMediaServerWarning();
+        return;
+      }
 
       const totalFiles = files.length;
       let completedFiles = 0;
@@ -1062,9 +1052,9 @@ export class InlineReplyEditorComponent implements AfterViewInit, OnDestroy {
           }
 
           this.uploadStatus.set(`Uploading${fileLabel}...`);
-          const result = await this.mediaService.uploadFile(file, false, this.mediaService.mediaServers());
+          const result = await this.mediaService.uploadFile(file, false, servers);
 
-          if (result.status === 'success' && result.item) {
+          if (result.status !== 'error' && result.item?.url) {
             this.insertFileUrl(result.item.url);
             this.uploadStatus.set(`Processing metadata${fileLabel}...`);
 

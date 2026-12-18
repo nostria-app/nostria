@@ -251,14 +251,27 @@
   }
 </div>
 } @else if (token.type === 'youtube') {
-<!-- YouTube Video Embed -->
 <div class="media-container youtube-container" [class.youtube-short]="token.isYouTubeShort">
-  @if (token.processedUrl) {
-  <app-lazy-iframe [src]="token.processedUrl"
+  @if (activeYouTubeToken() === token.id && token.processedUrl) {
+  <iframe [src]="token.processedUrl" title="YouTube" i18n-title="@@home.youtube"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-    referrerpolicy="strict-origin-when-cross-origin" [allowfullscreen]="true"></app-lazy-iframe>
+    referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+  } @else {
+  <button type="button" class="youtube-preview" aria-label="Play" i18n-aria-label="@@podcasts.action.play"
+    (click)="$event.stopPropagation(); activeYouTubeToken.set(token.id)">
+    @let thumbnail = 'https://img.youtube.com/vi/' + token.youtubeId + '/hqdefault.jpg';
+    @if (token.youtubeId && !shouldBlurImages() && !hasImageFailed(thumbnail)) {
+    <img [src]="getImageSrc(thumbnail)" alt="" loading="lazy" referrerpolicy="no-referrer" (error)="onImageError(thumbnail)" />
+    }
+    <mat-icon>play_arrow</mat-icon>
+  </button>
   }
 </div>
+<a class="preview-link" [href]="token.content" target="_blank" rel="noopener noreferrer"
+  (click)="$event.stopPropagation(); onUrlClick(token.content, $event)">
+  <span class="preview-link-label" i18n="@@home.youtube">YouTube</span>
+  <mat-icon class="preview-link-icon">open_in_new</mat-icon>
+</a>
 } @else if (token.type === 'tidal') {
 <!-- Tidal Embed -->
 <div class="media-container tidal-container">

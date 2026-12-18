@@ -1,4 +1,4 @@
-import { Component, computed, effect, ElementRef, inject, input, output, signal, untracked, viewChild, ChangeDetectionStrategy, PLATFORM_ID } from '@angular/core';
+import { Component, computed, effect, DestroyRef, ElementRef, inject, input, output, signal, untracked, viewChild, ChangeDetectionStrategy, PLATFORM_ID } from '@angular/core';
 import { CdkOverlayOrigin, ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
 import { isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -327,6 +327,13 @@ export class ReactionButtonComponent {
       overlayY: 'top',
       offsetY: 4,
     },
+    {
+      originX: 'center',
+      originY: 'top',
+      overlayX: 'center',
+      overlayY: 'bottom',
+      offsetY: -4,
+    },
   ];
 
   /** Opens the reaction picker menu. Called from parent when label is clicked. */
@@ -386,6 +393,7 @@ export class ReactionButtonComponent {
       return;
     }
 
+    this.desktopHoverOpen.set(false);
     if (this.tapBehavior() === 'like') {
       void this.toggleLike();
       return;
@@ -417,6 +425,7 @@ export class ReactionButtonComponent {
    */
   onPointerDown(event: PointerEvent): void {
     if (!this.isBrowser || this.disabled()) return;
+    this.suppressNextClick = false;
     this.longPressTriggered = false;
     this.pointerDownType = event.pointerType || null;
     this.pointerDownX = event.clientX;
@@ -436,6 +445,13 @@ export class ReactionButtonComponent {
 
   onPointerMove(event: PointerEvent): void {
     if (!this.pointerDownType || (event.pointerType !== 'touch' && event.pointerType !== 'pen')) {
+      return;
+    }
+
+    if (this.touchQuickSelectVisible()) {
+      // Dragging to an emoji is a selection, not a scroll on the parent action row.
+      event.stopPropagation();
+      this.onTouchQuickSelectMove(event);
       return;
     }
 
@@ -473,10 +489,11 @@ export class ReactionButtonComponent {
       return;
     }
 
-    // If touch quick-select is active, the global pointerup listener handles it
     if (this.touchQuickSelectVisible()) {
+      event.stopPropagation();
       this.suppressNextClick = true;
       this.pointerDownType = null;
+      this.onTouchQuickSelectUp(event);
       return;
     }
 
@@ -679,7 +696,9 @@ export class ReactionButtonComponent {
       this.onTouchQuickSelectMove(e);
     };
     this.boundTouchUp = (e: PointerEvent) => this.onTouchQuickSelectUp(e);
-    this.boundTouchCancel = () => this.closeTouchQuickSelect();
+    this.boundTouchCancel = e => {
+      if (e.pointerId === this.touchQuickSelectPointerId) this.closeTouchQuickSelect();
+    };
     document.addEventListener('pointermove', this.boundTouchMove);
     document.addEventListener('pointerup', this.boundTouchUp);
     document.addEventListener('pointercancel', this.boundTouchCancel);
@@ -692,7 +711,7 @@ export class ReactionButtonComponent {
 
   /** Track finger movement and highlight the emoji under the finger. */
   onTouchQuickSelectMove(event: PointerEvent): void {
-    if (!this.touchQuickSelectVisible()) return;
+    if (!this.touchQuickSelectVisible() || event.pointerId !== this.touchQuickSelectPointerId) return;
 
     // Use cached screen-space position instead of querying the DOM
     const x = event.clientX - this.touchQuickBarScreenLeft;
@@ -716,7 +735,8 @@ export class ReactionButtonComponent {
   }
 
   /** Handle finger release — send the selected reaction or open full picker. */
-  onTouchQuickSelectUp(_event: PointerEvent): void {
+  onTouchQuickSelectUp(event: PointerEvent): void {
+    if (event.pointerId !== this.touchQuickSelectPointerId) return;
     const selectedIndex = this.touchQuickSelectIndex();
     const items = this.touchQuickSelectItems();
 
@@ -950,6 +970,13 @@ export class ReactionButtonComponent {
   });
 
   constructor() {
+    inject(DestroyRef).onDestroy(() => {
+      if (this.longPressTimer) clearTimeout(this.longPressTimer);
+      if (this.reactionReloadTimer) clearTimeout(this.reactionReloadTimer);
+      if (this.hoverCloseTimer) clearTimeout(this.hoverCloseTimer);
+      this.closeTouchQuickSelect();
+    });
+
     // Load user's custom emojis and emoji sets
     // Also reloads when emojiSetService.preferencesChanged signal updates (e.g. after installing a set)
     effect(() => {
@@ -1090,6 +1117,7 @@ export class ReactionButtonComponent {
   }
 
   closeMenu() {
+    this.desktopHoverOpen.set(false);
     this.menuTrigger()?.closeMenu();
     this.menuTriggerFull()?.closeMenu();
   }

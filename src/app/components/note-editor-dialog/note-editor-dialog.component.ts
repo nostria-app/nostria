@@ -5304,28 +5304,19 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     input.value = '';
   }
 
-  async openFileDialog(): Promise<void> {
+  openFileDialog(): void {
     if (!this.fileInput?.nativeElement) {
       console.warn('File input not available. Make sure preview and advanced options are closed.');
       return;
     }
 
-    const hasMediaServers = await this.ensureConfiguredMediaServers();
-    if (!hasMediaServers) {
-      return;
-    }
-
+    // Keep the native picker in the tap handler on iOS. Check servers after selection.
     this.fileInput.nativeElement.click();
   }
 
-  private hasConfiguredMediaServers(): boolean {
-    return this.mediaService.mediaServers().length > 0;
-  }
-
   private async ensureConfiguredMediaServers(): Promise<boolean> {
-    await this.mediaService.load();
-
-    if (this.hasConfiguredMediaServers()) {
+    const servers = await this.mediaService.ensureMediaServersLoaded();
+    if (servers.length > 0) {
       return true;
     }
 
@@ -5534,16 +5525,13 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
   ): Promise<void> {
     if (files.length === 0) return;
 
-    const hasMediaServers = await this.ensureConfiguredMediaServers();
-    if (!hasMediaServers) {
-      return;
-    }
-
     this.isUploading.set(true);
     this.uploadStatus.set('Preparing media...');
 
     try {
-      await this.mediaService.load();
+      if (!await this.ensureConfiguredMediaServers()) {
+        return;
+      }
 
       const totalFiles = files.length;
       let preparedFiles = 0;
@@ -5852,16 +5840,13 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
       return true;
     }
 
-    const hasMediaServers = await this.ensureConfiguredMediaServers();
-    if (!hasMediaServers) {
-      return false;
-    }
-
     this.isUploading.set(true);
     this.uploadStatus.set('Uploading media...');
 
     try {
-      await this.mediaService.load();
+      if (!await this.ensureConfiguredMediaServers()) {
+        return false;
+      }
 
       const currentMetadata = [...this.mediaMetadata()];
       const failedUploads: { fileName: string; error: string }[] = [];
@@ -5887,7 +5872,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
           this.mediaService.mediaServers()
         );
 
-        if (result.status !== 'success' || !result.item) {
+        if (result.status === 'error' || !result.item?.url) {
           failedUploads.push({
             fileName: pending.fileName || pending.localFile.name,
             error: result.message || 'Upload failed',

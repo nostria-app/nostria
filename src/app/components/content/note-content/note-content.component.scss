@@ -410,12 +410,42 @@
   margin: 12px 0;
 
   iframe,
-  app-lazy-iframe {
+  .youtube-preview {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     border: 0;
+  }
+
+  .youtube-preview {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    background: transparent;
+    cursor: pointer;
+
+    img {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    mat-icon {
+      position: relative;
+      padding: 10px 18px;
+      border-radius: 12px;
+      color: var(--mat-sys-inverse-on-surface);
+      background: var(--mat-sys-inverse-surface);
+      box-sizing: content-box;
+    }
+
+    &:focus-visible mat-icon,
+    &:hover mat-icon {
+      color: var(--mat-sys-on-primary);
+      background: var(--mat-sys-primary);
+    }
   }
 
   // YouTube Shorts - 9:16 portrait aspect ratio

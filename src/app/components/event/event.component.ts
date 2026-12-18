@@ -325,6 +325,8 @@ export class EventComponent implements AfterViewInit, OnDestroy {
   private suppressNextActionClick = false;
 
   onActionPointerDown(event: PointerEvent): void {
+    // A cancelled scroll may never produce a click. Only suppress the original gesture.
+    this.suppressNextActionClick = false;
     if (event.pointerType !== 'touch' && event.pointerType !== 'pen') {
       return;
     }

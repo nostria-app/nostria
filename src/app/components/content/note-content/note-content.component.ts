@@ -111,6 +111,7 @@ export interface DisplayItem {
 })
 export class NoteContentComponent implements OnDestroy {
   contentTokens = input<ContentToken[]>([]);
+  readonly activeYouTubeToken = signal<number | null>(null);
   authorPubkey = input<string | undefined>(undefined);
   // Pubkey of someone who shared/reposted this content - if trusted, media should be revealed
   trustedByPubkey = input<string | undefined>(undefined);

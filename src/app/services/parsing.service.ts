@@ -10,6 +10,7 @@ import type { SafeResourceUrl } from '@angular/platform-browser';
 import { MediaPlayerService } from './media-player.service';
 import { getTokenMetadata } from '@cashu/cashu-ts';
 import { EmojiSetService } from './emoji-set.service';
+import { getYouTubeVideoId } from '../utils/url-cleaner';
 import { getCappedHashtags, MAX_EVENT_HASHTAGS, type HashtagSource } from '../utils/hashtags';
 
 export interface NostrData {
@@ -71,6 +72,7 @@ export interface ContentToken {
     offer: string;
     type: 'offer' | 'invoice';
   };
+  youtubeId?: string;
   isYouTubeShort?: boolean; // True if the YouTube URL is a Short (9:16 aspect ratio)
   previewTitle?: string;
   previewSiteName?: string;
@@ -382,13 +384,7 @@ export class ParsingService implements OnDestroy {
     // Captures a leading boundary in group 1 and the domain/path in group 2
     // to avoid matching inside words and to preserve correct token start index.
     const bareDomainUrlRegex =
-      /(^|[\s(>])((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:\/[^\s##"<>]*)?)(?=\s|##LINEBREAK##|$|[),;!?])/gim;
-    // YouTube regex: matches standard, shortened, Shorts, and Live YouTube URLs with optional query parameters
-    // Supports YouTube subdomains too (e.g., music.youtube.com)
-    // Supports: youtube.com/watch?v=ID, youtu.be/ID, youtube.com/shorts/ID, youtube.com/live/ID
-    // Captures the video ID and allows additional parameters like &list=, &t=, &si=, etc.
-    const youtubeRegex =
-      /(https?:\/\/)?(?:[a-zA-Z0-9-]+\.)?(youtube\.com\/watch\?v=|youtube\.com\/shorts\/|youtube\.com\/live\/|youtu\.be\/)([a-zA-Z0-9_-]{11})([&?][^\s##]*)?(?=\s|##LINEBREAK##|$)/g;
+      /(^|[\s(>]|##LINEBREAK##)((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:\/[^\s##"<>]*)?)(?=\s|##LINEBREAK##|$|[),;!?])/gim;
     // Tidal regex: matches tidal.com URLs for tracks, albums, videos, and playlists
     // Supports: tidal.com/track/ID, tidal.com/browse/track/ID, listen.tidal.com/track/ID
     // Captures the resource type (track, album, video, playlist) and ID
@@ -531,7 +527,6 @@ export class ParsingService implements OnDestroy {
         offer: string;
         type: 'offer' | 'invoice';
       };
-      isYouTubeShort?: boolean;
     }[] = [];
 
     // Find emoji codes first (highest priority after nostr)
@@ -747,24 +742,6 @@ export class ParsingService implements OnDestroy {
         type: 'hashtag',
       });
       hashtagTokens++;
-    }
-
-    // Find YouTube URLs
-    while ((match = youtubeRegex.exec(processedContent)) !== null) {
-      // Pre-process the YouTube URL to avoid repeated calls in template
-      const youtubeUrl = match[0];
-      const processedUrl = this.media.getYouTubeEmbedUrl()(youtubeUrl);
-      // Detect if this is a YouTube Short (9:16 portrait video)
-      const isYouTubeShort = /(?:[a-zA-Z0-9-]+\.)?youtube\.com\/shorts\//.test(youtubeUrl);
-
-      matches.push({
-        start: match.index,
-        end: match.index + match[0].length,
-        content: youtubeUrl,
-        type: 'youtube',
-        processedUrl: processedUrl,
-        isYouTubeShort: isYouTubeShort,
-      });
     }
 
     // Find Tidal URLs
@@ -1229,8 +1206,14 @@ export class ParsingService implements OnDestroy {
         token.dimensions = match.dimensions;
       }
 
-      if (match.isYouTubeShort) {
-        token.isYouTubeShort = match.isYouTubeShort;
+      if (token.type === 'url') {
+        const videoId = getYouTubeVideoId(token.content);
+        if (videoId) {
+          token.type = 'youtube';
+          token.youtubeId = videoId;
+          token.isYouTubeShort = new URL(token.content).pathname.startsWith('/shorts/');
+          token.processedUrl = this.media.getYouTubeEmbedUrl()(token.content, 'autoplay=1');
+        }
       }
 
       tokens.push(token);

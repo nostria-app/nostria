@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideZonelessChangeDetection, signal } from '@angular/core';
+import { ElementRef, provideZonelessChangeDetection, signal } from '@angular/core';
 import { InlineReplyEditorComponent } from './inline-reply-editor.component';
 import { NostrService } from '../../services/nostr.service';
 import { MediaService } from '../../services/media.service';
@@ -42,7 +42,7 @@ describe('InlineReplyEditorComponent', () => {
         error: signal(null),
         mediaServers: signal([]),
         clearError: vi.fn(),
-        load: vi.fn(),
+        ensureMediaServersLoaded: vi.fn<MediaService['ensureMediaServersLoaded']>(),
         getFileMimeType: vi.fn(),
         uploadFile: vi.fn(),
     };
@@ -149,6 +149,38 @@ describe('InlineReplyEditorComponent', () => {
 
     it('should create', () => {
         expect(component).toBeTruthy();
+    });
+
+    it.each(['success', 'duplicate'])('attaches a selected image after server discovery (%s)', async status => {
+        mockMediaService.ensureMediaServersLoaded.mockClear();
+        const input = document.createElement('input');
+        input.type = 'file';
+        component.fileInput = new ElementRef(input);
+        component.contentTextarea = new ElementRef(document.createElement('textarea'));
+        const click = vi.spyOn(input, 'click').mockImplementation(() => {});
+        component.openFileDialog();
+        expect(click).toHaveBeenCalledOnce();
+        expect(mockMediaService.ensureMediaServersLoaded).not.toHaveBeenCalled();
+
+        const server = 'https://media.example.com';
+        const url = server + '/photo.jpg';
+        mockMediaService.ensureMediaServersLoaded.mockResolvedValue([server]);
+        mockMediaService.getFileMimeType.mockReturnValue('image/jpeg');
+        mockMediaService.uploadFile.mockResolvedValue({ status, item: { url } });
+        mockImagePlaceholder.generatePlaceholders.mockResolvedValue({});
+        const file = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        input.files = transfer.files;
+        input.onchange = event => component.onFileSelected(event);
+        input.dispatchEvent(new Event('change'));
+
+        expect(component.isUploading()).toBe(true);
+        expect(component.canPublish()).toBe(false);
+        await vi.waitFor(() => expect(component.isUploading()).toBe(false));
+        expect(mockMediaService.uploadFile).toHaveBeenCalledWith(file, false, [server]);
+        expect(component.content()).toContain(url);
+        expect(component.mediaMetadata()).toMatchObject([{ url, mimeType: 'image/jpeg' }]);
     });
 
     it('should start collapsed', () => {
