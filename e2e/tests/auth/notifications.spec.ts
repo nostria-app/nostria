@@ -5,9 +5,80 @@
  * renders or empty state displays, notification filtering tabs are
  * interactive.
  */
+import { finalizeEvent, generateSecretKey, matchFilters, nip19 } from 'nostr-tools';
+import { TestAuthHelper } from '../../helpers/auth';
 import { test, expect } from '../../fixtures';
+import { APP_ROUTES } from '../../fixtures/test-data';
 
 test.describe('Notifications @auth', () => {
+  test('reclassifies saved replies on startup without receiving new notes', async ({
+    authenticatedPage: page, waitForNostrReady: waitForAppReady, saveConsoleLogs,
+  }) => {
+    const key = generateSecretKey();
+    await new TestAuthHelper(nip19.nsecEncode(key)).injectAuth(page);
+    const relays = finalizeEvent({
+      kind: 10002, created_at: Math.floor(Date.now() / 1000), content: '',
+      tags: [['r', 'wss://relay.test']],
+    }, key);
+    await page.routeWebSocket(/^wss:\/\//, socket => {
+      socket.onMessage(message => {
+        const frame = JSON.parse(message.toString());
+        if (frame[0] !== 'REQ') return;
+        if (matchFilters(frame.slice(2), relays)) {
+          socket.send(JSON.stringify(['EVENT', frame[1], relays]));
+        }
+        socket.send(JSON.stringify(['EOSE', frame[1]]));
+      });
+    });
+    await page.goto(APP_ROUTES.authenticated.notifications);
+    await waitForAppReady();
+
+    // Seed the existing account store as it would be left by an older release.
+    await page.evaluate(async pubkey => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('nostria-account-' + pubkey);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const tx = db.transaction('notifications', 'readwrite');
+      const store = tx.objectStore('notifications');
+      const messages = [
+        '🔥 ETH Reward Alert: See if you are eligible for the distribution. Check eligib…',
+        '🚨 Wallet Snapshot Ready: See if you are eligible for the distribution. Claim …',
+        '🚨 Wallet Snapshot Ready: See if you are eligible for the distribution. Scan w…',
+        'Finally a signer on iOS which WORKS.',
+      ];
+      const fiveDaysAgo = Date.now() - 5 * 86_400_000;
+      messages.forEach((message, index) => {
+        const eventId = String(index + 1).repeat(64);
+        store.put({
+          id: 'content-reply-' + eventId, eventId, type: 'reply', title: 'Replied to your note',
+          authorPubkey: String(index + 5).repeat(64), recipientPubkey: pubkey, read: false,
+          timestamp: fiveDaysAgo - index, message,
+          metadata: index ? { content: message } : undefined,
+        });
+      });
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+      db.close();
+    }, relays.pubkey);
+
+    await page.reload();
+    await waitForAppReady();
+    const inbox = page.locator('.notifications-page');
+    await expect(inbox.locator('.notification-badge')).toHaveText('1');
+    await expect(page.locator('.notification-toolbar .mat-badge-content')).toHaveText('1');
+    const rows = inbox.locator('.notification-item');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText('Finally a signer');
+    await inbox.getByRole('button', { name: 'Select notifications view' }).click();
+    await page.getByRole('menuitem', { name: /Likely spam/ }).click();
+    await expect(rows.filter({ hasText: 'eligible for the distribution' })).toHaveCount(3);
+    await saveConsoleLogs('notifications-saved-spam');
+  });
+
   test('should load notifications page', async ({ authenticatedPage, waitForNostrReady, saveConsoleLogs }) => {
     await authenticatedPage.goto('/notifications');
     await waitForNostrReady();

@@ -8,6 +8,7 @@ const pitch = /(?:claim|redeem|collect)(?: your)?|live|exclusive/;
 const directOffer = new RegExp(`^(?:free |(?:${pitch.source}) (?:free )?)${giveaway}`);
 const liveOffer = new RegExp(`^${giveaway} is live\\b`);
 const walletAlert = new RegExp(`^(?:${giveaway} alert|wallet snapshot (?:is )?ready)\\b`);
+const distributionPitch = /\b(?:check|see) if you (?:are|re) eligible for (?:the|this) distribution\b/;
 const walletPitch = new RegExp(
   `\\b(?:instant check for active (?:${asset.source} )?wallets?` +
   '|verify your on chain activity to claim' +
@@ -42,7 +43,10 @@ function classify(note: ContentNotification): { giveaway: boolean; template?: st
       template: `wallet:${walletMatch[0]}`,
     };
   }
-  if (knownOffer) return { giveaway: true };
+  // Eligibility language alone is common outside crypto, even across multiple senders.
+  if (knownOffer || (walletAlert.test(text) && distributionPitch.test(text))) {
+    return { giveaway: true };
+  }
 
   // Weaker solicitations need a link and independent repetition. Ignore rotating
   // referral URLs, amounts, mentions, punctuation, and emoji when comparing copies.
