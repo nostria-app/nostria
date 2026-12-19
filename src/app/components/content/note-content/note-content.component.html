@@ -251,28 +251,59 @@
   }
 </div>
 } @else if (token.type === 'youtube') {
+@let playback = youtubePlayback();
+@let active = playback?.id === token.id;
+@let rejected = active && playback?.state === 'rejected';
+@let stalled = active && playback?.state === 'stalled';
 <div class="media-container youtube-container" [class.youtube-short]="token.isYouTubeShort">
-  @if (activeYouTubeToken() === token.id && token.processedUrl) {
-  <iframe [src]="token.processedUrl" title="YouTube" i18n-title="@@home.youtube"
+  @if (active && !rejected && token.processedUrl) {
+  <iframe appYouTubeEmbed [src]="token.processedUrl" title="YouTube" i18n-title="@@home.youtube"
+    (stalledChange)="youtubePlayback.set({ id: token.id, state: $event ? 'stalled' : 'inline' })"
+    (embedRejected)="youtubePlayback.set({ id: token.id, state: 'rejected' })"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
     referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
   } @else {
+  @let thumbnail = 'https://img.youtube.com/vi/' + token.youtubeId + '/hqdefault.jpg';
+  @if (token.youtubeId && !shouldBlurImages() && !hasImageFailed(thumbnail)) {
+  <img [src]="getImageSrc(thumbnail)" alt="" loading="lazy" referrerpolicy="no-referrer" (error)="onImageError(thumbnail)" />
+  }
+  @if (rejected) {
+  <div class="youtube-fallback">
+    <a mat-flat-button href="https://www.youtube.com/watch?v={{ token.youtubeId }}"
+      target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()">
+      <mat-icon>open_in_new</mat-icon>
+      <span i18n="@@nip29.invite.open-external">Open in {{ 'YouTube' }}</span>
+    </a>
+  </div>
+  } @else {
   <button type="button" class="youtube-preview" aria-label="Play" i18n-aria-label="@@podcasts.action.play"
-    (click)="$event.stopPropagation(); activeYouTubeToken.set(token.id)">
-    @let thumbnail = 'https://img.youtube.com/vi/' + token.youtubeId + '/hqdefault.jpg';
-    @if (token.youtubeId && !shouldBlurImages() && !hasImageFailed(thumbnail)) {
-    <img [src]="getImageSrc(thumbnail)" alt="" loading="lazy" referrerpolicy="no-referrer" (error)="onImageError(thumbnail)" />
-    }
+    (click)="$event.stopPropagation(); youtubePlayback.set({ id: token.id, state: 'inline' })">
     <mat-icon>play_arrow</mat-icon>
   </button>
   }
+  }
 </div>
+@if (stalled) {
+<a mat-flat-button href="https://www.youtube.com/watch?v={{ token.youtubeId }}"
+  target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()">
+  <mat-icon>open_in_new</mat-icon>
+  <span i18n="@@nip29.invite.open-external">Open in {{ 'YouTube' }}</span>
+</a>
+} @else if (rejected) {
+<button type="button" mat-button i18n="@@wallet.retry"
+  (click)="$event.stopPropagation(); youtubePlayback.set({ id: token.id, state: 'inline' })">Retry</button>
+} @else {
 <a class="preview-link" [href]="token.content" target="_blank" rel="noopener noreferrer"
   (click)="$event.stopPropagation(); onUrlClick(token.content, $event)">
+  @if (active) {
+  <span class="preview-link-label" i18n="@@nip29.invite.open-external">Open in {{ 'YouTube' }}</span>
+  } @else {
   <span class="preview-link-label" i18n="@@home.youtube">YouTube</span>
+  }
   <mat-icon class="preview-link-icon">open_in_new</mat-icon>
 </a>
-@if (activeYouTubeToken() === token.id && token.youtubeId && isDesktopTauri()) {
+}
+@if (active && token.youtubeId && isDesktopTauri()) {
 <span aria-hidden="true"> · </span>
 <a class="preview-link" href="https://www.youtube.com/signin?next=%2Fwatch%3Fv%3D{{ token.youtubeId }}"
   target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()">

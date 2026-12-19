@@ -1212,7 +1212,8 @@ export class ParsingService implements OnDestroy {
           token.type = 'youtube';
           token.youtubeId = videoId;
           token.isYouTubeShort = new URL(token.content).pathname.startsWith('/shorts/');
-          token.processedUrl = this.media.getYouTubeEmbedUrl()(token.content, 'autoplay=1');
+          // The note player starts playback once its error listener is registered.
+          token.processedUrl = this.media.getYouTubeEmbedUrl()(token.content);
         }
       }
 

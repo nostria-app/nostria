@@ -20,7 +20,7 @@ import {
 } from './native-media-session.service';
 
 // YouTube Player API types
-interface YouTubePlayer {
+export interface YouTubePlayer {
   destroy: () => void;
   playVideo: () => void;
   pauseVideo: () => void;
@@ -29,6 +29,17 @@ interface YouTubePlayer {
 
 interface YouTubePlayerEvent {
   data: number;
+}
+
+interface YouTubeApi {
+  Player: new (element: string | HTMLIFrameElement, config: {
+    events: {
+      onReady?: (event: { target: YouTubePlayer }) => void;
+      onStateChange?: (event: YouTubePlayerEvent) => void;
+      onError?: (event: YouTubePlayerEvent) => void;
+      onAutoplayBlocked?: () => void;
+    };
+  }) => YouTubePlayer;
 }
 
 @Service()
@@ -139,8 +150,7 @@ export class MediaPlayerService implements OnInitialized {
 
   // YouTube Player API reference
   private youtubePlayer?: YouTubePlayer;
-  private youtubeApiReady = false;
-  private youtubeApiLoadingPromise: Promise<void> | null = null;
+  private youtubeApiLoadingPromise: Promise<YouTubeApi> | null = null;
 
   // Throttling for podcast position saves
   private lastPodcastPositionSave = 0;
@@ -597,35 +607,31 @@ export class MediaPlayerService implements OnInitialized {
     }
   }
 
-  private async ensureYouTubeAPIReady(): Promise<void> {
-    if (this.youtubeApiReady) {
-      return;
-    }
+  async loadYouTubeApi(): Promise<YouTubeApi> {
+    if (!this.app.isBrowser()) throw new Error('YouTube playback requires a browser');
 
     const windowWithYouTube = window as unknown as {
-      YT?: unknown;
+      YT?: YouTubeApi;
       onYouTubeIframeAPIReady?: () => void;
     };
 
-    if (windowWithYouTube.YT) {
-      this.youtubeApiReady = true;
-      return;
+    if (windowWithYouTube.YT?.Player) {
+      return windowWithYouTube.YT;
     }
 
     if (this.youtubeApiLoadingPromise) {
-      await this.youtubeApiLoadingPromise;
-      return;
+      return this.youtubeApiLoadingPromise;
     }
 
-    this.youtubeApiLoadingPromise = new Promise<void>((resolve, reject) => {
+    this.youtubeApiLoadingPromise = new Promise<YouTubeApi>((resolve, reject) => {
       const existingReadyCallback = windowWithYouTube.onYouTubeIframeAPIReady;
 
       windowWithYouTube.onYouTubeIframeAPIReady = () => {
-        existingReadyCallback?.();
-        this.youtubeApiReady = true;
+        windowWithYouTube.onYouTubeIframeAPIReady = existingReadyCallback;
         this.youtubeApiLoadingPromise = null;
-        console.log('YouTube IFrame API ready');
-        resolve();
+        if (windowWithYouTube.YT?.Player) resolve(windowWithYouTube.YT);
+        else reject(new Error('YouTube player unavailable'));
+        existingReadyCallback?.();
       };
 
       const scriptSrc = 'https://www.youtube.com/iframe_api';
@@ -638,6 +644,8 @@ export class MediaPlayerService implements OnInitialized {
       const script = document.createElement('script');
       script.src = scriptSrc;
       script.onerror = () => {
+        script.remove();
+        windowWithYouTube.onYouTubeIframeAPIReady = existingReadyCallback;
         this.youtubeApiLoadingPromise = null;
         reject(new Error('Failed to load YouTube IFrame API'));
       };
@@ -645,17 +653,10 @@ export class MediaPlayerService implements OnInitialized {
       document.head.appendChild(script);
     });
 
-    await this.youtubeApiLoadingPromise;
+    return this.youtubeApiLoadingPromise;
   }
 
-  private initYouTubePlayer(): void {
-    if (!this.youtubeApiReady) {
-      console.warn('YouTube API not ready yet');
-      return;
-    }
-
-    const YT = (window as unknown as { YT: { Player: new (elementId: string, config: unknown) => YouTubePlayer; PlayerState: { ENDED: number } } }).YT;
-
+  private initYouTubePlayer(YT: YouTubeApi): void {
     // If player already exists, just clear the reference (don't destroy - it removes the iframe!)
     // Angular will replace the iframe when the src binding changes
     if (this.youtubePlayer) {
@@ -1774,8 +1775,11 @@ export class MediaPlayerService implements OnInitialized {
       // Consider &controls=0 in the future, but needs tracker.
       if (videoId) {
         const baseEmbedUrl = `https://www.youtube.com/embed/${videoId}?enablejsapi=1&rel=0&iv_load_policy=3&modestbranding=1`;
-        const finalUrl = query ? `${baseEmbedUrl}&${query}` : baseEmbedUrl;
-        embedUrl = this.sanitizer.bypassSecurityTrustResourceUrl(finalUrl);
+        const playerUrl = new URL(query ? `${baseEmbedUrl}&${query}` : baseEmbedUrl);
+        if (this.app.isBrowser() && /^https?:$/.test(window.location.protocol)) {
+          playerUrl.searchParams.set('origin', window.location.origin);
+        }
+        embedUrl = this.sanitizer.bypassSecurityTrustResourceUrl(playerUrl.href);
       } else {
         embedUrl = this.sanitizer.bypassSecurityTrustResourceUrl('');
       }
@@ -1871,11 +1875,11 @@ export class MediaPlayerService implements OnInitialized {
       this._isPaused.set(false); // YouTube autoplays
 
       // Lazily load YouTube API and initialize player only when needed.
-      this.ensureYouTubeAPIReady()
-        .then(() => {
+      this.loadYouTubeApi()
+        .then(api => {
           // Use small initial delay, then poll for iframe readiness
           setTimeout(() => {
-            this.initYouTubePlayer();
+            this.initYouTubePlayer(api);
           }, 200);
         })
         .catch(error => {

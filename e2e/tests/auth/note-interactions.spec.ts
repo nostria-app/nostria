@@ -49,6 +49,24 @@ test.describe('Note interactions @auth', () => {
     });
     await page.route('https://img.youtube.com/**', route =>
       route.fulfill({ contentType: 'image/png', body: png }));
+    await page.route('https://www.youtube.com/iframe_api', route => route.fulfill({
+      contentType: 'text/javascript',
+      body: `
+        window.YT = { Player: class {
+          constructor(iframe, { events }) {
+            this.frame = iframe;
+            this.events = events;
+            events.onReady({ target: this });
+          }
+          playVideo() {
+            this.frame.title = 'Playing';
+            this.frame.addEventListener('reject-video', () => this.events.onError({ data: 150 }));
+          }
+          destroy() {}
+        }};
+        window.onYouTubeIframeAPIReady();
+      `,
+    }));
     await page.route('https://www.youtube.com/embed/**', route => route.fulfill({ body: '' }));
     await page.emulateMedia({ colorScheme: isMobile ? 'dark' : 'light' });
     await page.goto('/f?r=relay.test');
@@ -56,14 +74,27 @@ test.describe('Note interactions @auth', () => {
     const card = new HomePage(page).noteCards.filter({ has: page.locator('.youtube-container') }).first();
     const preview = card.locator('.youtube-preview');
     await expect(preview).toBeVisible();
-    await expect(preview.locator('img'))
+    const thumbnail = card.locator('.youtube-container > img');
+    await expect(thumbnail)
       .toHaveAttribute('src', 'https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
     await expect(card.locator('.youtube-container iframe')).toHaveCount(0);
-    await expect(preview.locator('img')).toHaveJSProperty('naturalWidth', 1);
+    await expect(thumbnail).toHaveJSProperty('naturalWidth', 1);
     await preview.click();
     await expect(card.locator('.youtube-container iframe'))
       .toHaveAttribute('src', /youtube\.com\/embed\/dQw4w9WgXcQ\?/);
+    await expect(card.locator('.youtube-container iframe')).not.toHaveAttribute('src', /autoplay=1/);
     await expect(card.locator('a.preview-link')).toHaveAttribute('href', video);
+    const player = card.locator('.youtube-container iframe');
+    const embed = new URL((await player.getAttribute('src'))!);
+    expect(embed.searchParams.get('origin')).toBe(new URL(page.url()).origin);
+    await expect(player).toHaveAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    await expect(player).toHaveAttribute('title', 'Playing');
+    await player.dispatchEvent('reject-video');
+    const fallback = card.locator('.youtube-fallback a');
+    await expect(fallback).toHaveAttribute('href', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    await expect(fallback).toHaveAttribute('target', '_blank');
+    await card.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(player).toHaveAttribute('title', 'Playing');
 
     const like = card.locator('.reaction-button-trigger');
     if (isMobile) await like.tap();

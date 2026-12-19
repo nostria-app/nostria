@@ -58,6 +58,7 @@ import { ReportingService } from '../../../services/reporting.service';
 import { ReferencedEventService } from '../../../services/referenced-event.service';
 import { visualContentLength } from '../../../utils/visual-content-length';
 import { stripImageProxy } from '../../../utils/strip-image-proxy';
+import { YouTubeEmbedDirective } from './youtube-embed.directive';
 
 // Music event kinds
 const MUSIC_TRACK_KIND = 36787;
@@ -105,6 +106,7 @@ export interface DisplayItem {
     AgoPipe,
     TimestampPipe,
     LazyIframeComponent,
+    YouTubeEmbedDirective,
     PdfViewerComponent,
   ],
   templateUrl: './note-content.component.html',
@@ -113,7 +115,7 @@ export interface DisplayItem {
 })
 export class NoteContentComponent implements OnDestroy {
   contentTokens = input<ContentToken[]>([]);
-  readonly activeYouTubeToken = signal<number | null>(null);
+  readonly youtubePlayback = signal<{ id: number; state: 'inline' | 'stalled' | 'rejected' } | null>(null);
   authorPubkey = input<string | undefined>(undefined);
   // Pubkey of someone who shared/reposted this content - if trusted, media should be revealed
   trustedByPubkey = input<string | undefined>(undefined);
