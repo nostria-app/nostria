@@ -4,6 +4,8 @@ mod billing;
 mod image_thumbnail;
 mod media_session;
 mod storekit;
+#[cfg(desktop)]
+mod youtube;
 
 #[cfg(desktop)]
 use tauri::Manager;
@@ -76,6 +78,15 @@ fn install_rustls_crypto_provider() {
 pub fn run() {
     install_rustls_crypto_provider();
 
+    let context = tauri::generate_context!();
+    // Attach the desktop popup handler before the main webview is created.
+    #[cfg(desktop)]
+    let context = {
+        let mut context = context;
+        context.config_mut().app.windows[0].create = false;
+        context
+    };
+
     let builder = tauri::Builder::default();
 
     // Native inline-image thumbnailing (custom `thumbimg://` URI scheme). Used only by the
@@ -96,10 +107,21 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(media_session::init())
         .plugin(storekit::init())
-        .plugin(tauri_plugin_opener::init())
+        // WebView2 also injects the opener's click interceptor into remote frames,
+        // where IPC is denied. ExternalLinkService handles links in the app itself.
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(!cfg!(windows))
+                .build(),
+        )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            #[cfg(desktop)]
+            tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .on_new_window(youtube::handle_popup)
+                .build()?;
+
             #[cfg(any(windows, target_os = "linux"))]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
@@ -112,6 +134,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![greet, log_js, desktop_update_context])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }

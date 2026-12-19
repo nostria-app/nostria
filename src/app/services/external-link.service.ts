@@ -2,10 +2,12 @@ import { DOCUMENT, isPlatformBrowser } from '@angular/common';
 import { inject, PLATFORM_ID, Service } from '@angular/core';
 import { isTauri } from '@tauri-apps/api/core';
 import { isNip29InviteUrl } from '../utils/nip29-invite-url';
+import { PlatformService } from './platform.service';
 
 @Service()
 export class ExternalLinkService {
   private readonly document = inject(DOCUMENT);
+  private readonly platform = inject(PlatformService);
   private readonly platformId = inject(PLATFORM_ID);
   private readonly isBrowser = isPlatformBrowser(this.platformId);
   private initialized = false;
@@ -36,7 +38,8 @@ export class ExternalLinkService {
       return;
     }
 
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    // On Windows the opener plugin's automatic click handler is disabled for WebView2.
+    if (event.metaKey || event.altKey || ((event.ctrlKey || event.shiftKey) && !this.platform.isWindows())) {
       return;
     }
 

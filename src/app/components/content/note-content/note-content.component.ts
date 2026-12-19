@@ -1,5 +1,6 @@
 import { Component, input, inject, effect, signal, ViewContainerRef, OnDestroy, computed, ChangeDetectionStrategy } from '@angular/core';
 import { Router, NavigationStart, RouterLink } from '@angular/router';
+import { isTauri } from '@tauri-apps/api/core';
 import { filter, Subscription } from 'rxjs';
 import { UtilitiesService } from '../../../services/utilities.service';
 import { MatDialog } from '@angular/material/dialog';
@@ -34,6 +35,7 @@ import { Event as NostrEvent, nip19 } from 'nostr-tools';
 import { ExternalLinkHandlerService } from '../../../services/external-link-handler.service';
 import { Nip29InviteLinkService } from '../../../services/nip29-invite-link.service';
 import { LayoutService } from '../../../services/layout.service';
+import { PlatformService } from '../../../services/platform.service';
 import { RssParserService } from '../../../services/rss-parser.service';
 import { MediaPlayerService } from '../../../services/media-player.service';
 import { ArticleComponent } from '../../article/article.component';
@@ -120,6 +122,10 @@ export class NoteContentComponent implements OnDestroy {
 
   private router = inject(Router);
   private layout = inject(LayoutService);
+  private readonly platform = inject(PlatformService);
+  readonly isDesktopTauri = computed(() =>
+    this.layout.isBrowser() && isTauri() && !this.platform.isMobile()
+  );
   private utilities = inject(UtilitiesService);
   private dialog = inject(MatDialog);
   private formatService = inject(FormatService);

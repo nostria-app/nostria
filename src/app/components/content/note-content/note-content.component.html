@@ -272,6 +272,14 @@
   <span class="preview-link-label" i18n="@@home.youtube">YouTube</span>
   <mat-icon class="preview-link-icon">open_in_new</mat-icon>
 </a>
+@if (activeYouTubeToken() === token.id && token.youtubeId && isDesktopTauri()) {
+<span aria-hidden="true"> · </span>
+<a class="preview-link" href="https://www.youtube.com/signin?next=%2Fwatch%3Fv%3D{{ token.youtubeId }}"
+  target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()">
+  <span class="preview-link-label" i18n="@@login.sign-in">Sign In</span>
+  <mat-icon class="preview-link-icon">open_in_new</mat-icon>
+</a>
+}
 } @else if (token.type === 'tidal') {
 <!-- Tidal Embed -->
 <div class="media-container tidal-container">
