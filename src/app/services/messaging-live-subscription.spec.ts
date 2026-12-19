@@ -80,6 +80,7 @@ describe('MessagingService live subscriptions', () => {
             currentDate: vi.fn().mockReturnValue(2_000_000),
             getPTagsValuesFromEvent: (event: { tags?: string[][] }) =>
               (event.tags || []).filter(tag => tag[0] === 'p').map(tag => tag[1]),
+            normalizeRelayUrl: (url: string) => url,
             normalizeRelayUrls: (urls: string[]) => urls,
           },
         },
