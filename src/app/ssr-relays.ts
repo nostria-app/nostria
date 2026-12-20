@@ -15,7 +15,7 @@ export const SSR_POPULAR_RELAYS = [
   'wss://relay.snort.social',
   'wss://relay.primal.net',
   'wss://premium.primal.net',
-  'wss://nostr.wine',
+  'wss://relay.nostr.net',
   'wss://relay.nos.social',
   'wss://nostr.mom',
   'wss://relay.mostr.pub',

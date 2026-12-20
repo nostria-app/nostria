@@ -109,6 +109,58 @@ test.describe('Event View @public @network', () => {
     expect(size.total).toBeGreaterThan(size.width);
     expect(size.height).toBeLessThan(200);
     await strip.screenshot({ path: `test-results/screenshots/preview-strip-${isMobile ? 'mobile' : 'desktop'}.png` });
+    const row = main.locator('app-social-preview-list');
+    const previous = row.getByRole('button', { name: 'Previous', exact: true });
+    const next = row.getByRole('button', { name: 'Next', exact: true });
+    await expect(previous).toBeHidden();
+    await expect(next).toBeHidden();
+    if (!isMobile) {
+      const threadUrl = page.url();
+      await strip.hover();
+      await expect(previous).toBeHidden();
+      await next.click();
+      const step = await strip.evaluate(el => {
+        const [first, second] = el.querySelectorAll('li');
+        return second.offsetLeft - first.offsetLeft;
+      });
+      const position = () => strip.evaluate(el => el.scrollLeft);
+      await expect.poll(position).toBeCloseTo(step, 0);
+      await expect(previous).toBeVisible();
+      await expect(next).toBeVisible();
+      await row.screenshot({ path: 'test-results/screenshots/preview-strip-hover.png' });
+      await previous.click();
+      await expect.poll(position).toBe(0);
+      await expect(previous).toBeHidden();
+      await page.mouse.move(0, 0);
+      await expect(next).toBeHidden();
+
+      // Observe clicks at capture time, like the native external-link handler.
+      await strip.evaluate(el => {
+        el.dataset['clicks'] = '0';
+        document.addEventListener('click', event => {
+          if (!event.composedPath().includes(el)) return;
+          event.preventDefault();
+          el.dataset['clicks'] = String(Number(el.dataset['clicks']) + 1);
+        }, true);
+      });
+      const rect = (await strip.boundingBox())!;
+      const drag = async (from: number, to: number) => {
+        await page.mouse.move(rect.x + from, rect.y + 55);
+        await page.mouse.down();
+        await page.mouse.move(rect.x + to, rect.y + 55, { steps: 8 });
+        await page.mouse.up();
+      };
+      await drag(210, 35);
+      await expect.poll(position).toBeCloseTo(step, 0);
+      await drag(40, 220);
+      await expect.poll(position).toBe(0);
+      await drag(210, 195);
+      await expect(strip).toHaveAttribute('data-clicks', '0');
+      await drag(210, 208);
+      await expect(strip).toHaveAttribute('data-clicks', '1');
+      await expect(page).toHaveURL(threadUrl);
+    }
+
     await cards.first().focus();
     for (let i = 1; i < urls.length; i++) {
       await page.keyboard.press('ArrowRight');
@@ -116,6 +168,15 @@ test.describe('Event View @public @network', () => {
     }
     await expect(cards.last()).toBeInViewport({ ratio: 0.9 });
     await expect(cards.last()).toHaveAttribute('href', urls.at(-1)!);
+    if (!isMobile) {
+      await strip.hover();
+      await expect(previous).toBeVisible();
+      await expect(next).toBeHidden();
+    }
+    await page.keyboard.press('Home');
+    await expect(cards.first()).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(cards.last()).toBeFocused();
     await saveConsoleLogs('preview-strip');
   });
 });

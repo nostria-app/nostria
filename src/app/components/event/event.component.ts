@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, output, signal, untracked, ElementRef, AfterViewInit, OnDestroy, ChangeDetectionStrategy, PLATFORM_ID } from '@angular/core';
+import { Component, afterRenderEffect, viewChild, computed, effect, inject, input, output, signal, untracked, ElementRef, AfterViewInit, OnDestroy, ChangeDetectionStrategy, PLATFORM_ID } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { trigger, style, animate, transition } from '@angular/animations';
 import { MatButtonModule } from '@angular/material/button';
@@ -18,6 +18,8 @@ import { BookmarkService } from '../../services/bookmark.service';
 import { DataService } from '../../services/data.service';
 import { LayoutService } from '../../services/layout.service';
 import { LocalSettingsService } from '../../services/local-settings.service';
+import { SettingsService } from '../../services/settings.service';
+import { normalizePreviewUrl } from '../../utils/url-cleaner';
 import { AccountLocalStateService } from '../../services/account-local-state.service';
 import { LoggerService } from '../../services/logger.service';
 import { RepostService } from '../../services/repost.service';
@@ -287,6 +289,8 @@ export class EventComponent implements AfterViewInit, OnDestroy {
   reportingService = inject(ReportingService);
   zapService = inject(ZapService);
   localSettings = inject(LocalSettingsService);
+  private readonly settings = inject(SettingsService);
+  private readonly linkPreviewsEnabled = computed(() => this.settings.settings().socialSharingPreview);
   powService = inject(PowService);
   playlistService = inject(PlaylistService);
   relayPool = inject(RelayPoolService);
@@ -543,6 +547,8 @@ export class EventComponent implements AfterViewInit, OnDestroy {
   isRootEventExpanded = signal<boolean>(false);
   isParentEventExpanded = signal<boolean>(false);
 
+  private readonly mainContent = viewChild<ElementRef<HTMLElement>>('mainContent');
+
   // Expansion state for main event content
   isMainContentExpanded = signal<boolean>(false);
   collapsedVideosExpanded = signal<boolean>(false);
@@ -630,12 +636,12 @@ export class EventComponent implements AfterViewInit, OnDestroy {
       }
     }
 
-    // Extract all other URLs (excluding images and videos)
-    urlRegex.lastIndex = 0;
-    while ((match = urlRegex.exec(content)) !== null) {
-      const url = match[0];
-      // Skip if it's an image, video, or already seen
-      if (!seenImages.has(url) && !seenVideos.has(url) && !seenUrls.has(url)) {
+    // Collapsed notes load their own previews, independently of ContentComponent.
+    if (this.linkPreviewsEnabled()) {
+      while ((match = urlRegex.exec(content)) !== null) {
+        if (seenImages.has(match[0]) || seenVideos.has(match[0])) continue;
+        const url = normalizePreviewUrl(match[0]);
+        if (!url || seenUrls.has(url)) continue;
         seenUrls.add(url);
         urls.push(url);
       }
@@ -1629,6 +1635,46 @@ export class EventComponent implements AfterViewInit, OnDestroy {
   });
 
   constructor() {
+    afterRenderEffect(onCleanup => {
+      if (!this.layout.isHandset() || !this.isMainContentCollapsed()) return;
+      const wrapper = this.mainContent()?.nativeElement;
+      const content = wrapper?.firstElementChild;
+      const button = wrapper?.nextElementSibling;
+      if (!wrapper || !content || !button || typeof ResizeObserver === 'undefined') return;
+
+      const viewport = wrapper.closest('.columns-container') ?? document.documentElement;
+      const card = wrapper.closest('.note-card');
+      const nav = document.querySelector('.mobile-bottom-cube');
+      let buttonSpace = 0;
+      // Size on layout changes only. Resizing while scrolling would move the feed under the finger.
+      const resize = new ResizeObserver(() => {
+        const bounds = wrapper.getBoundingClientRect();
+        const control = button.getBoundingClientRect();
+        const feed = viewport.getBoundingClientRect();
+        const bottom = Math.min(window.innerHeight, feed.bottom, nav?.getBoundingClientRect().top ?? Infinity);
+        if (control.height) buttonSpace = control.bottom - bounds.bottom;
+
+        // For cards further down the feed, reserve their header as if scrolled to the top.
+        const cardTop = card?.getBoundingClientRect().top ?? bounds.top;
+        const feedTop = Math.max(0, feed.top);
+        const top = cardTop >= feedTop && cardTop < (bottom + feedTop) / 2
+          ? bounds.top
+          : feedTop + (bounds.top - cardTop);
+        const available = Math.max(128, Math.floor(bottom - top - buttonSpace - 8));
+        const fits = content.getBoundingClientRect().bottom - bounds.top <= available + 1;
+        wrapper.style.setProperty('--preview-height', available + 'px');
+        wrapper.classList.toggle('fits', fits);
+      });
+      resize.observe(viewport);
+      resize.observe(content);
+      if (nav) resize.observe(nav);
+      onCleanup(() => {
+        resize.disconnect();
+        wrapper.style.removeProperty('--preview-height');
+        wrapper.classList.remove('fits');
+      });
+    });
+
     effect(() => {
       const event = this.event();
 

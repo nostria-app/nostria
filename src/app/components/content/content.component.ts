@@ -63,12 +63,10 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
   hideInlineMediaAndLinks = input<boolean>(false);
 
   private readonly collapsedHiddenTokenTypes = new Set<ContentToken['type']>([
-    'url',
     'image',
     'base64-image',
     'video',
     'base64-video',
-    'youtube',
   ]);
 
   // Track visibility of the component
@@ -115,11 +113,31 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
       return tokens;
     }
 
-    return tokens.filter(token => !this.collapsedHiddenTokenTypes.has(token.type));
+    const showInlineLinks = !this.settings.settings().socialSharingPreview;
+    return tokens.filter(token => {
+      if (token.type === 'url' || token.type === 'youtube') return showInlineLinks;
+      return !this.collapsedHiddenTokenTypes.has(token.type);
+    });
   });
 
   // Social previews for URLs
   socialPreviews = signal<OpenGraphData[]>([]);
+
+  // Resolving a mention or changing an unrelated setting must not reload an unchanged row.
+  private readonly previewUrls = computed(() => {
+    if (this.hideSocialPreviews() || !this.settings.settings().socialSharingPreview) return [];
+    const proxyUrl = this.proxyWebUrl();
+    const excluded = proxyUrl ? normalizePreviewUrl(proxyUrl) : null;
+    const urls = new Set<string>();
+    for (const token of this.contentTokens()) {
+      if (token.type !== 'url') continue;
+      const url = normalizePreviewUrl(token.content);
+      if (url && url !== excluded) urls.add(url);
+    }
+    return [...urls];
+  }, {
+    equal: (before, after) => before.length === after.length && before.every((url, i) => url === after[i]),
+  });
 
   // Proxy web URL from bridged content (e.g., ActivityPub/Mastodon via momostr)
   proxyWebUrl = computed<string | null>(() => {
@@ -151,26 +169,11 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
       }
     });
 
-    // Use effect to load social previews when content changes AND component is visible
     effect(() => {
-      if (!this._isVisible() && !this._hasBeenVisible()) return;
-
+      const urls = this.previewUrls();
       const requestId = ++this.socialPreviewRequestId;
-      if (this.hideSocialPreviews() || !this.settings.settings().socialSharingPreview) {
-        this.socialPreviews.set([]);
-        return;
-      }
-
-      const proxyUrl = this.proxyWebUrl();
-      const excluded = proxyUrl ? normalizePreviewUrl(proxyUrl) : null;
-      const urls = this.contentTokens()
-        .filter(token => token.type === 'url')
-        .map(token => normalizePreviewUrl(token.content))
-        .filter(url => !!url && url !== excluded);
-
-      const uniqueUrls = [...new Set(urls)];
-      this.socialPreviews.set(uniqueUrls.map(url => ({ url, loading: true, error: false })));
-      uniqueUrls.forEach((url, index) => void this.loadSocialPreview(url, index, requestId));
+      this.socialPreviews.set(urls.map(url => ({ url, loading: true, error: false })));
+      urls.forEach((url, index) => void this.loadSocialPreview(url, index, requestId));
     });
   }
 

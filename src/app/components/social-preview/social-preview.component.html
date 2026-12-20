@@ -1,10 +1,10 @@
 @if (preview(); as preview) {
 @if (inStrip()) {
-<a class="strip-link" [href]="url()" [attr.data-url]="url()" [title]="url()" target="_blank"
+<a class="strip-link" draggable="false" [href]="url()" [attr.data-url]="url()" [title]="url()" target="_blank"
   rel="noopener noreferrer" [attr.aria-busy]="preview.loading">
   <div class="strip-cover">
     @if (preview.image && failedImage() !== preview.image) {
-    <img [src]="preview.image" alt="" loading="lazy" decoding="async" (error)="failedImage.set(preview.image)" />
+    <img [src]="preview.image" alt="" draggable="false" loading="lazy" decoding="async" (error)="failedImage.set(preview.image)" />
     } @else {
     <mat-icon aria-hidden="true">link</mat-icon>
     }

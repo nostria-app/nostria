@@ -6,7 +6,8 @@ import { Meta } from '@angular/platform-browser';
 import { UtilitiesService } from './services/utilities.service';
 import { MetaService } from './services/meta.service';
 import { UsernameService } from './services/username';
-import { Event, kinds, nip05, nip19 } from 'nostr-tools';
+import { Event, kinds, nip05, nip19, verifyEvent } from 'nostr-tools';
+import { getRelayEvent } from './services/relays/get-relay-event';
 import { SSR_RELAY_FETCH_TIMEOUT_MS, SSR_TOTAL_RESOLVER_TIMEOUT_MS, buildRelayList } from './ssr-relays';
 
 export const EVENT_STATE_KEY = makeStateKey<any>('large-json-data');
@@ -29,73 +30,36 @@ const ARTICLE_KIND = kinds.LongFormArticle; // 30023
 const EVENT_RETRY_TIMEOUT_MS = 2500;
 const PROFILE_WAIT_AFTER_EVENT_MS = 800;
 
-/**
- * Configure nostr-tools to use Node.js WebSocket implementation during SSR.
- */
-let ssrWebSocketConfigured = false;
-
-async function configureSsrWebSocketImplementation(): Promise<void> {
-  if (ssrWebSocketConfigured) {
-    return;
-  }
-
-  const [{ WebSocket: WS }, { useWebSocketImplementation }] = await Promise.all([
-    import('ws'),
-    import('nostr-tools/pool'),
-  ]);
-
-  useWebSocketImplementation(WS as unknown as typeof WebSocket);
-  ssrWebSocketConfigured = true;
-}
-
 async function createSSRPool() {
-  await configureSsrWebSocketImplementation();
-
-  const { SimplePool } = await import('nostr-tools/pool');
-  return new SimplePool({ enablePing: false, enableReconnect: true });
+  const { AbstractSimplePool } = await import('nostr-tools/pool');
+  // Use Node's native WebSocket per pool. Cancelling an unfinished ws handshake
+  // after nostr-tools detaches its handlers otherwise emits an uncaught error.
+  return new AbstractSimplePool({
+    verifyEvent,
+    websocketImplementation: WebSocket,
+    maxWaitForConnection: 3000,
+    enablePing: false,
+    enableReconnect: false,
+  });
 }
 
-/**
- * Fetch event directly from relays by ID
- */
-async function fetchEventFromRelays(eventId: string, relayHints?: string[], timeoutMs = SSR_RELAY_FETCH_TIMEOUT_MS): Promise<Event | null> {
+async function fetchEventFromRelays(
+  eventId: string, relayHints?: string[], timeoutMs = SSR_RELAY_FETCH_TIMEOUT_MS,
+): Promise<Event | null> {
   const pool = await createSSRPool();
   const relays = buildRelayList(relayHints);
-
   const startedAt = Date.now();
-  let didTimeout = false;
-
-  debugLog('[SSR] DataResolver: Fetching event from relays', {
-    relayCount: relays.length,
-    relayHintsCount: relayHints?.length || 0,
-  });
-
   try {
-    const event = await Promise.race([
-      pool.get(relays, { ids: [eventId] }),
-      new Promise<Event | null>((resolve) => setTimeout(() => {
-        didTimeout = true;
-        resolve(null);
-      }, timeoutMs))
-    ]);
-
-    pool.close(relays);
-
-    const durationMs = Date.now() - startedAt;
-    if (didTimeout) {
-      debugLog(`[SSR] DataResolver: Event relay fetch timed out after ${durationMs}ms (timeout ${timeoutMs}ms)`);
-    } else if (event) {
-      debugLog(`[SSR] DataResolver: Event relay fetch resolved in ${durationMs}ms`, { kind: event.kind, created_at: event.created_at });
-    } else {
-      console.warn(`[SSR] DataResolver: Event relay fetch returned null in ${durationMs}ms before timeout`);
-    }
-
+    const event = await getRelayEvent(pool, relays, { ids: [eventId] }, timeoutMs);
+    debugLog('[SSR] DataResolver: Event relay fetch completed', {
+      relayCount: relays.length, durationMs: Date.now() - startedAt, found: !!event,
+    });
     return event;
   } catch (error) {
-    const durationMs = Date.now() - startedAt;
-    console.error(`[SSR] DataResolver: Error fetching from relays after ${durationMs}ms:`, error);
-    pool.close(relays);
+    console.error('[SSR] DataResolver: Error fetching from relays:', error);
     return null;
+  } finally {
+    pool.destroy();
   }
 }
 

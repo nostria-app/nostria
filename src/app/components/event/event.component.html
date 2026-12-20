@@ -185,7 +185,7 @@
     <app-wot-event [event]="targetItem.event"></app-wot-event>
     } @else {
     @if (isKnownRenderable(targetItem.event.kind)) {
-    <div class="main-content-wrapper" [class.collapsed]="isMainContentCollapsed()">
+    <div #mainContent class="main-content-wrapper" [class.collapsed]="isMainContentCollapsed()">
       <app-content [content]="$safeNavigationMigration(displayedRecord()?.data)" [event]="targetItem.event"
         [trustedByPubkey]="trustedByPubkey() || item.event.pubkey" [disableExpansion]="navigationDisabled()"
         [inFeedsPanel]="inFeedsPanel()" [hideSocialPreviews]="isMainContentCollapsed()"
@@ -766,7 +766,7 @@
     <app-wot-event [event]="item.event"></app-wot-event>
     } @else {
     @if (isKnownRenderable(item.event.kind)) {
-    <div class="main-content-wrapper" [class.collapsed]="isMainContentCollapsed()">
+    <div #mainContent class="main-content-wrapper" [class.collapsed]="isMainContentCollapsed()">
       <app-content [content]="$safeNavigationMigration(displayedRecord()?.data)" [event]="item.event"
         [trustedByPubkey]="trustedByPubkey() || item.event.pubkey" [disableExpansion]="navigationDisabled()"
         [inFeedsPanel]="inFeedsPanel()" [hideSocialPreviews]="isMainContentCollapsed()"
@@ -956,7 +956,7 @@
     <app-wot-event [event]="item.event"></app-wot-event>
     } @else {
     @if (isKnownRenderable(item.event.kind)) {
-    <div class="main-content-wrapper" [class.collapsed]="isMainContentCollapsed()">
+    <div #mainContent class="main-content-wrapper" [class.collapsed]="isMainContentCollapsed()">
       <app-content [content]="$safeNavigationMigration(displayedRecord()?.data)" [event]="item.event"
         [trustedByPubkey]="trustedByPubkey() || item.event.pubkey" [disableExpansion]="navigationDisabled()"
         [inFeedsPanel]="inFeedsPanel()" [hideSocialPreviews]="isMainContentCollapsed()"

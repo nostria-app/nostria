@@ -1,6 +1,6 @@
 import express from 'express';
 import cors from 'cors';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import multer from 'multer';
 import { homepageLinkHeader, registerAgentDiscovery } from './agent-discovery';
 
@@ -933,11 +933,21 @@ app.use(
 /**
  * Serve static files from /browser
  */
+const revalidateFiles = new Set([
+  'index.html', 'index.csr.html', 'manifest.webmanifest',
+  'service-worker.js', 'ngsw-worker.js', 'safety-worker.js', 'ngsw.json',
+]);
 app.use(
   express.static(browserDistFolder, {
     maxAge: '1y',
     index: false,
     redirect: false,
+    setHeaders(res, filePath) {
+      // The shell and update manifest must track the currently deployed hashed chunks.
+      if (revalidateFiles.has(basename(filePath))) {
+        res.setHeader('Cache-Control', 'no-cache');
+      }
+    },
   })
 );
 

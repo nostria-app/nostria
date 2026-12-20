@@ -2352,13 +2352,13 @@ export class LayoutService implements OnDestroy {
   }
 
   /** Navigate to music page and open the upload track dialog */
-  openMusicUpload(): void {
-    this.router.navigate(['/music'], { queryParams: { upload: 'true' } });
+  openMusicUpload(): Promise<boolean> {
+    return this.router.navigate(['/music'], { queryParams: { upload: 'true' } });
   }
 
   /** Navigate to podcasts and open the publish episode dialog */
-  openPodcastPublish(): void {
-    this.router.navigate(['/podcasts'], { queryParams: { publish: 'true' } });
+  openPodcastPublish(): Promise<boolean> {
+    return this.router.navigate(['/podcasts'], { queryParams: { publish: 'true' } });
   }
 
   /** Open the streaming apps dialog to start a live stream */

@@ -1372,9 +1372,18 @@
 // Main content collapsible wrapper
 .main-content-wrapper {
   &.collapsed {
-    max-height: 300px;
+    max-height: var(--preview-height, 300px);
     overflow: hidden;
     position: relative;
+
+    &.fits::after,
+    &.fits + .show-more-btn {
+      display: none;
+    }
+
+    app-content {
+      display: block;
+    }
 
     &::after {
       content: '';

@@ -840,7 +840,7 @@ export class App implements OnInit, OnDestroy {
     // EARLY ROUTE RESTORATION: Check synchronously from localStorage before Angular
     // processes the initial navigation to '/'. This prevents the Home→Feeds flash
     // by navigating to the saved route BEFORE the first render completes.
-    if (this.initialUrl === '/' || this.initialUrl.startsWith('/?') || this.initialUrl === '') {
+    if (this.app.isBrowser() && (this.initialUrl === '/' || this.initialUrl.startsWith('/?') || this.initialUrl === '')) {
       try {
         const accountJson = localStorage.getItem(this.appState.ACCOUNT_STORAGE_KEY);
         if (accountJson) {

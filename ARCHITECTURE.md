@@ -1066,6 +1066,7 @@ On timeout, default meta tags are returned so bots still get a valid response.
 SSR social metadata resolution is **local-first**:
 
 - `DataResolver` and `StreamResolver` fetch event/profile data directly from relays during SSR.
+- `DataResolver` uses Node's native WebSocket for each short-lived pool. Exact event IDs resolve on the first verified match via `getRelayEvent`. Profiles and addressable events still use newest-event selection across relays.
 - External metadata API calls are not used by SSR resolvers.
 
 This reduces dependency on `metadata.nostria.app` for first bot fetches (Discord/X/etc.) and improves preview reliability when upstream metadata API latency spikes.

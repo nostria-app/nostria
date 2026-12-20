@@ -192,6 +192,8 @@ export const appConfig: ApplicationConfig = {
       enabled: shouldEnableServiceWorker,
       // enabled: true, // For development, set to true to test service worker. Also add "serviceWorker" in angular.json.
       registrationStrategy: 'registerWhenStable:30000',
+      // The wrapper imports ngsw-worker.js under a stable URL across releases.
+      updateViaCache: 'none',
     }),
     importProvidersFrom(DragDropModule),
   ],
