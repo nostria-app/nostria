@@ -3,14 +3,8 @@
   <app-note-content [contentTokens]="displayContentTokens()" [authorPubkey]="$safeNavigationMigration(event()?.pubkey)"
     [trustedByPubkey]="trustedByPubkey()" [inFeedsPanel]="inFeedsPanel()"></app-note-content>
 
-  @if (!hideSocialPreviews()) {
-  @for (preview of socialPreviews(); track preview.url) {
-  @if (settings.settings().socialSharingPreview) {
-  <app-social-preview class="social-preview" [url]="preview.url" [previewData]="preview" [compact]="true"
-    [prominentImage]="useProminentSocialPreviewImages()"
-    [singleLinkLayout]="useSingleSocialPreviewLayout()"></app-social-preview>
-  }
-  }
+  @if (!hideSocialPreviews() && settings.settings().socialSharingPreview && socialPreviews().length) {
+  <app-social-preview-list [items]="socialPreviews()" />
   }
 
   @if (proxyWebUrl(); as url) {

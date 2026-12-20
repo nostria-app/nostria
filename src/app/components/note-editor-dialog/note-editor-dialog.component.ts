@@ -514,7 +514,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
 
   // Mention autocomplete state
   mentionConfig = signal<MentionAutocompleteConfig | null>(null);
-  mentionPosition = signal<{ top: number; left: number }>({ top: 0, left: 0 });
+  mentionPosition = signal({ top: 0, left: 0, maxHeight: 400 });
   mentionDetection = signal<MentionDetectionResult | null>(null);
 
   // Slash command menu state
@@ -1389,10 +1389,11 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     // Auto-focus the textarea (only in dialog mode)
     if (!this.inlineMode()) {
       setTimeout(() => {
-        if (this.contentTextarea) {
-          this.contentTextarea.nativeElement.focus();
+        const editor = this.contentTextarea?.nativeElement;
+        if (editor && document.activeElement !== editor) {
+          editor.focus();
           this.updateKeyboardCompactMode();
-          this.scheduleTextareaRefresh();
+          this.scheduleTextareaRefresh(undefined, false, false, false);
         }
       }, 100);
     }
@@ -3015,14 +3016,14 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     const newContent = target.value;
     this.content.set(newContent);
     this.sentimentError.set('');
-    this.lastCursorPosition = target.selectionStart || 0;
-    this.scheduleTextareaRefresh(target.selectionStart || 0, false, true);
+    const cursorPos = target.selectionStart;
+    this.lastCursorPosition = cursorPos;
+    this.scheduleTextareaRefresh(cursorPos, false, true, false);
 
     // Check for removed mentions and sync with mentions list
     this.syncMentionsWithContent(newContent);
 
     // Check for slash command trigger first, then mention trigger
-    const cursorPos = target.selectionStart || 0;
     this.handleSlashCommandInput(newContent, cursorPos);
     if (!this.slashCommandConfig()) {
       this.handleMentionInput(newContent, cursorPos);
@@ -3203,28 +3204,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     }
 
     this.contentEditorBridgeEffect = effect(() => {
-      const content = this.content();
-      const mediaReferences = this.mediaMetadata()
-        .map(media => `${this.getMediaContentReference(media)}|${this.getMediaThumbnailUrl(media)}|${media.pendingUpload ? 'pending' : 'ready'}`)
-        .join('||');
-
-      if (!this.editorBridgeReady()) {
-        return;
-      }
-
-      const editor = this.contentTextarea?.nativeElement;
-      if (!editor) {
-        return;
-      }
-
-      void mediaReferences;
-
-      if (this.readEditorValue(editor) !== content) {
-        this.writeEditorValue(editor, content);
-        return;
-      }
-
-      this.writeEditorValue(editor, content);
+      this.refreshEditorContent();
     }, { allowSignalWrites: true, injector: this.injector });
   }
 
@@ -3297,12 +3277,21 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     const renderSignature = this.buildEditorRenderSignature(value);
     const editableEditor = editor as EditableContentElement;
 
-    if (this.readEditorValue(editor) === value && editableEditor.__nostriaRenderSignature === renderSignature) {
+    const unchanged = this.readEditorValue(editor) === value;
+    if (unchanged && editableEditor.__nostriaRenderSignature === renderSignature) {
       return;
     }
 
-    const fragment = document.createDocumentFragment();
     const segments = this.buildEditorMediaSegments(value);
+    // Replacing native text on each input resets WebKit's caret before the next frame.
+    if (unchanged && !value.endsWith('\n') && segments.every(segment => segment.type === 'text')
+      && !editor.querySelector('[data-media-token], [data-reference-token]')) {
+      editableEditor.__nostriaRenderSignature = renderSignature;
+      return;
+    }
+
+    const selection = unchanged ? this.getEditorSelection(editor) : null;
+    const fragment = document.createDocumentFragment();
 
     for (const segment of segments) {
       if (segment.type === 'text') {
@@ -3387,6 +3376,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     }
 
     editor.replaceChildren(fragment);
+    if (selection) this.setEditorSelection(editor, selection.start, selection.end);
     editableEditor.__nostriaRenderSignature = renderSignature;
   }
 
@@ -3788,6 +3778,9 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
 
       if (document.activeElement === textarea && this.isCompactDialogLayout()) {
         this.ensureCaretVisible(textarea);
+        if (this.mentionConfig()) {
+          this.mentionPosition.set(this.calculateMentionPosition(textarea));
+        }
       }
     });
   }
@@ -3871,7 +3864,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
 
     // Restore the caret before another input can arrive, rather than waiting for a frame.
     this.setEditorSelection(editor, nextCursor, nextCursor);
-    this.scheduleTextareaRefresh(nextCursor, true, true);
+    this.scheduleTextareaRefresh(nextCursor, true, true, false);
   }
 
   private clearCompactTextareaSize(): void {
@@ -4241,40 +4234,43 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     }
   }
 
-  private calculateMentionPosition(textarea: EditableContentElement): { top: number; left: number } {
-    // Get cursor coordinates relative to the textarea
-    const cursorCoords = this.getCaretCoordinates(textarea);
-
-    const textareaRect = textarea.getBoundingClientRect();
-
-    // Calculate absolute position of cursor in viewport
-    const cursorTop = textareaRect.top + cursorCoords.top;
-    const cursorLeft = textareaRect.left + cursorCoords.left;
-
-    // Position dropdown below the cursor
-    const gap = 4; // Small gap below cursor
-    const top = cursorTop + cursorCoords.height + gap;
-    let left = cursorLeft;
-
-    // Ensure horizontal positioning fits within viewport
-    const viewportWidth = window.innerWidth;
-    const autocompleteWidth = 420;
-
-    if (left + autocompleteWidth > viewportWidth - 16) {
-      left = viewportWidth - autocompleteWidth - 16;
-    }
-
-    if (left < 16) {
-      left = 16;
-    }
-
+  private calculateMentionPosition(textarea: EditableContentElement) {
+    const caret = this.getCaretCoordinates(textarea);
+    const rect = textarea.getBoundingClientRect();
+    // The translated mobile dialog is the containing block for its fixed-position menu.
+    const pane = this.getDialogOverlayPane();
+    const bounds = pane && getComputedStyle(pane).transform !== 'none' ? pane.getBoundingClientRect() : null;
+    const height = bounds?.height ?? window.innerHeight;
+    const width = bounds?.width ?? window.innerWidth;
+    const cursorTop = rect.top + caret.top - textarea.scrollTop - (bounds?.top ?? 0);
+    const cursorLeft = rect.left + caret.left - textarea.scrollLeft - (bounds?.left ?? 0);
+    const below = cursorTop + caret.height + 4;
+    const above = cursorTop - 4;
+    const openAbove = height - below < 200 && above > height - below;
+    const maxHeight = Math.min(400, Math.max(100, (openAbove ? above : height - below) - 8));
     return {
-      top: top,
-      left: left
+      top: Math.max(0, openAbove ? above - maxHeight : below),
+      left: Math.max(16, Math.min(cursorLeft, width - 376)),
+      maxHeight,
     };
   }
 
   private getCaretCoordinates(element: EditableContentElement): { top: number; left: number; height: number } {
+    const selection = window.getSelection();
+    if (selection?.rangeCount && element.contains(selection.focusNode)) {
+      const range = selection.getRangeAt(0).cloneRange();
+      range.collapse(false);
+      const caret = range.getBoundingClientRect();
+      if (caret.height > 0) {
+        const rect = element.getBoundingClientRect();
+        return {
+          top: caret.top - rect.top + element.scrollTop,
+          left: caret.left - rect.left + element.scrollLeft,
+          height: caret.height,
+        };
+      }
+    }
+
     // Create a mirror div to calculate caret position
     const div = document.createElement('div');
     const style = getComputedStyle(element);

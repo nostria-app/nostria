@@ -12,7 +12,8 @@ test.describe('Note paste selection @auth', () => {
     });
     await page.goto('/');
     await waitForAppReady();
-    await page.locator('button.command-palette-button').click();
+    // A fresh identity with an empty relay list gets a persistent toolbar snackbar on mobile.
+    await page.keyboard.press('Control+k');
     const palette = page.locator('.command-palette-container');
     await palette.locator('input').fill('Create Note');
     await palette.locator('mat-list-item').filter({ hasText: 'Create Note' }).click();

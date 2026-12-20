@@ -6,6 +6,7 @@ import {
   input,
   output,
   signal,
+  linkedSignal,
   viewChild,
   ElementRef,
   ChangeDetectionStrategy,
@@ -49,7 +50,7 @@ export interface MentionAutocompleteConfig {
     UserProfileComponent
   ],
   template: `
-    @if (isVisible() && searchResults().length > 0) {
+    @if (isVisible()) {
       <div 
         class="mention-autocomplete"
         [style.top.px]="position().top"
@@ -141,115 +142,61 @@ export class MentionAutocompleteComponent {
   // View references
   autocompleteContainer = viewChild<ElementRef<HTMLDivElement>>('autocompleteContainer');
 
-  // State
-  isVisible = computed(() => {
-    const cfg = this.config();
-    return cfg !== null && cfg.query.length >= 0 && this.searchResults().length > 0;
+  private readonly query = computed(() => this.config()?.query ?? null);
+  private readonly followed = computed(() => {
+    const query = this.query();
+    if (query === null) return [];
+    const profiles = query
+      ? this.followingService.searchProfiles(query)
+      : this.followingService.profiles();
+    return this.followingService.toNostrRecords(profiles.slice(0, this.maxResults()));
   });
+  private readonly cached = signal<{ query: string; events: NostrRecord['event'][] } | null>(null);
 
-  searchResults = signal<NostrRecord[]>([]);
-  focusedIndex = signal<number>(0);
-  isLoading = signal<boolean>(false);
-
-  // Search effect
-  private searchEffect = effect(() => {
-    const cfg = this.config();
-    if (!cfg) {
-      this.searchResults.set([]);
-      return;
+  readonly searchResults = computed(() => {
+    const results = [...this.followed()];
+    const cached = this.cached();
+    if (!cached || cached.query !== this.query() || results.length >= this.maxResults()) {
+      return results;
     }
-
-    this.performSearch(cfg.query);
-  });
-
-  // Focus management effect - DO NOT take focus from textarea
-  // private focusEffect = effect(() => {
-  //   if (this.isVisible()) {
-  //     // Focus the container when it becomes visible
-  //     setTimeout(() => {
-  //       this.autocompleteContainer()?.nativeElement?.focus();
-  //     }, 0);
-  //   }
-  // });
-
-  // Scroll to focused item when index changes
-  private scrollEffect = effect(() => {
-    const index = this.focusedIndex();
-    const visible = this.isVisible();
-
-    if (visible) {
-      this.scrollToFocusedItem(index);
+    const seen = new Set(results.map(profile => profile.event.pubkey));
+    for (const event of cached.events) {
+      if (seen.has(event.pubkey)) continue;
+      seen.add(event.pubkey);
+      results.push(this.userData.toRecord(event));
+      if (results.length >= this.maxResults()) break;
     }
+    return results;
   });
+  readonly isVisible = computed(() => this.searchResults().length > 0);
+  readonly focusedIndex = linkedSignal({ source: this.searchResults, computation: () => 0 });
 
   constructor() {
-    // Reset focused index when search results change
-    effect(() => {
-      this.searchResults();
-      this.focusedIndex.set(0);
-    });
-  }
+    this.followingService.activate();
+    // IndexedDB scans the entire profile store. Keep followed results instant while typing.
+    effect(onCleanup => {
+      const query = this.query();
+      if (!query || this.followed().length >= this.maxResults()) return;
 
-  private performSearch(query: string): void {
-    if (query.length === 0) {
-      // Show recent profiles when no query - just get first few from following list
-      this.followingService.activate();
-      const recentProfiles = this.followingService.profiles().slice(0, this.maxResults());
-      const records = this.followingService.toNostrRecords(recentProfiles);
-      this.searchResults.set(records);
-      return;
-    }
-
-    // Search following profiles using FollowingService (these get priority)
-    const followingResults = this.followingService.searchProfiles(query);
-    const followingRecords = this.followingService.toNostrRecords(followingResults);
-
-    // If we have enough results from following, use those
-    if (followingRecords.length >= this.maxResults()) {
-      this.searchResults.set(followingRecords.slice(0, this.maxResults()));
-      return;
-    }
-
-    // Otherwise, also search cached profiles in the database
-    // This includes profiles you've viewed but don't follow
-    this.searchCachedProfiles(query, followingRecords);
-  }
-
-  /**
-   * Search cached profiles in the database and merge with following results
-   * Following profiles appear first, then other cached profiles
-   */
-  private async searchCachedProfiles(query: string, followingRecords: NostrRecord[]): Promise<void> {
-    try {
-      this.isLoading.set(true);
-      const followingPubkeys = new Set(followingRecords.map(r => r.event.pubkey));
-
-      // Search all cached profiles in the database
-      const cachedEvents = await this.database.searchCachedProfiles(query);
-
-      // Convert to NostrRecord and filter out duplicates (already in following results)
-      const additionalRecords: NostrRecord[] = [];
-      for (const event of cachedEvents) {
-        if (!followingPubkeys.has(event.pubkey)) {
-          const record = this.userData.toRecord(event);
-          additionalRecords.push(record);
+      let cancelled = false;
+      const timer = setTimeout(async () => {
+        try {
+          const events = await this.database.searchCachedProfiles(query);
+          if (!cancelled) this.cached.set({ query, events });
+        } catch (error) {
+          this.logger.warn('[MentionAutocomplete] Error searching cached profiles:', error);
         }
-      }
+      }, 120);
+      onCleanup(() => {
+        cancelled = true;
+        clearTimeout(timer);
+      });
+    });
 
-      // Merge: following first, then other cached profiles
-      const mergedResults = [
-        ...followingRecords,
-        ...additionalRecords,
-      ].slice(0, this.maxResults());
-
-      this.searchResults.set(mergedResults);
-    } catch (error) {
-      this.logger.warn('[MentionAutocomplete] Error searching cached profiles:', error);
-      // Fall back to just following results
-      this.searchResults.set(followingRecords.slice(0, this.maxResults()));
-    } finally {
-      this.isLoading.set(false);
-    }
+    effect(() => {
+      const index = this.focusedIndex();
+      if (this.isVisible()) this.scrollToFocusedItem(index);
+    });
   }
 
   onKeyDown(event: KeyboardEvent): void {

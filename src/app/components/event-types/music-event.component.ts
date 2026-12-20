@@ -30,8 +30,8 @@ import { MusicLikedSongsService } from '../../services/music-liked-songs.service
 import { NostrRecord, MediaItem } from '../../interfaces';
 import { ZapDialogComponent, ZapDialogData } from '../zap-dialog/zap-dialog.component';
 import { ShareArticleDialogComponent, ShareArticleDialogData } from '../share-article-dialog/share-article-dialog.component';
-import { CreateMusicBookmarkPlaylistDialogComponent, CreateMusicBookmarkPlaylistDialogData } from '../../pages/music/create-music-bookmark-playlist-dialog/create-music-bookmark-playlist-dialog.component';
-import { MusicTrackDialogComponent, MusicTrackDialogData } from '../../pages/music/music-track-dialog/music-track-dialog.component';
+import { CreateMusicBookmarkPlaylistDialogComponent, type CreateMusicBookmarkPlaylistDialogData } from '../../pages/music/create-music-bookmark-playlist-dialog/create-music-bookmark-playlist-dialog.component';
+import { MusicTrackDialogComponent, type MusicTrackDialogData } from '../../pages/music/music-track-dialog/music-track-dialog.component';
 import { UserProfileComponent } from '../user-profile/user-profile.component';
 import { DateToggleComponent } from '../date-toggle/date-toggle.component';
 import { MatDividerModule } from '@angular/material/divider';
@@ -302,16 +302,20 @@ import { getCappedHashtags } from '../../utils/hashtags';
     </mat-menu>
     
     @if (showEditDialog() && editDialogData()) {
-      <app-music-track-dialog
-        [data]="editDialogData()!"
-        (closed)="onEditDialogClosed($event)"
-      />
+      @defer (on immediate) {
+        <app-music-track-dialog
+          [data]="editDialogData()!"
+          (closed)="onEditDialogClosed($event)"
+        />
+      }
     }
     @if (showCreatePlaylistDialog() && createPlaylistDialogData()) {
-      <app-create-music-bookmark-playlist-dialog
-        [data]="createPlaylistDialogData()!"
-        (closed)="onCreatePlaylistDialogClosed($event)"
-      />
+      @defer (on immediate) {
+        <app-create-music-bookmark-playlist-dialog
+          [data]="createPlaylistDialogData()!"
+          (closed)="onCreatePlaylistDialogClosed($event)"
+        />
+      }
     }
   `,
   styles: [`

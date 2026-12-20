@@ -33,7 +33,11 @@ export interface KnownProvider {
   activationUrl?: string;
 }
 
-export const BRAINSTORM_TRUST_RELAY = 'wss://nip85.nosfabrica.com';
+export const BRAINSTORM_TRUST_RELAY = 'wss://scores.brainstorm.world';
+export const LEGACY_BRAINSTORM_RELAYS = new Set([
+  'wss://nip85.brainstorm.world',
+  'wss://nip85.nosfabrica.com',
+]);
 
 /** The kind number for Trusted Service Provider declarations (NIP-85) */
 export const TRUST_PROVIDER_LIST_KIND = 10040;
@@ -52,7 +56,7 @@ export const KNOWN_PROVIDERS: KnownProvider[] = [
       '30382:rank',
       '30382:followers',
     ],
-    activationUrl: 'https://brainstorm.nosfabrica.com/',
+    activationUrl: 'https://brainstorm.world/',
   },
 ];
 
@@ -240,7 +244,10 @@ export class TrustProviderService {
       if (tag.length >= 3 && tag[0].includes(':')) {
         const kindTag = tag[0];
         const pubkey = tag[1];
-        const relayUrl = tag[2];
+        const url = tag[2]?.replace(/\/$/, '');
+        const relayUrl = url === BRAINSTORM_TRUST_RELAY || LEGACY_BRAINSTORM_RELAYS.has(url)
+          ? url
+          : tag[2];
 
         // Validate the kind:tag format (e.g., "30382:rank")
         const [kindStr] = kindTag.split(':');
@@ -319,13 +326,13 @@ export class TrustProviderService {
     }
   }
 
-  /**
-   * Remove all currently configured providers from memory.
-   * Does NOT automatically publish — call publishProviders() after making changes.
-   */
-  clearConfiguredProviders(): void {
-    this.publicProviders.set([]);
-    this.privateProviders.set([]);
+  /** Replace only Brainstorm entries during NIP-85 migration, preserving private declarations. */
+  setBrainstormProviders(providers: TrustProvider[]): void {
+    const isOther = (provider: TrustProvider) => provider.relayUrl !== BRAINSTORM_TRUST_RELAY
+      && !LEGACY_BRAINSTORM_RELAYS.has(provider.relayUrl);
+    const wasPrivate = this.privateProviders().some(provider => !isOther(provider));
+    this.publicProviders.update(list => [...list.filter(isOther), ...(wasPrivate ? [] : providers)]);
+    this.privateProviders.update(list => [...list.filter(isOther), ...(wasPrivate ? providers : [])]);
   }
 
   /**

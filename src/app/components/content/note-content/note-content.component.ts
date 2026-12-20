@@ -1,4 +1,4 @@
-import { Component, input, inject, effect, signal, ViewContainerRef, OnDestroy, computed, ChangeDetectionStrategy } from '@angular/core';
+import { Component, input, inject, effect, signal, ViewContainerRef, OnDestroy, computed, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
 import { Router, NavigationStart, RouterLink } from '@angular/router';
 import { isTauri } from '@tauri-apps/api/core';
 import { filter, Subscription } from 'rxjs';
@@ -123,6 +123,7 @@ export class NoteContentComponent implements OnDestroy {
   inFeedsPanel = input<boolean>(false);
 
   private router = inject(Router);
+  private readonly changeDetector = inject(ChangeDetectorRef);
   private layout = inject(LayoutService);
   private readonly platform = inject(PlatformService);
   readonly isDesktopTauri = computed(() =>
@@ -2019,6 +2020,14 @@ export class NoteContentComponent implements OnDestroy {
     } catch {
       return String(content);
     }
+  }
+
+  retryYouTubeAfterSignIn(id: number): void {
+    if (this.youtubePlayback()?.id !== id) return;
+    // Recreate the iframe so YouTube can evaluate the updated WebView2 session.
+    this.youtubePlayback.set(null);
+    this.changeDetector.detectChanges();
+    this.youtubePlayback.set({ id, state: 'inline' });
   }
 
   /**

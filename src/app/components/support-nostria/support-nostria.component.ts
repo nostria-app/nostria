@@ -8,7 +8,6 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { getSatoshiValue } from '@getalby/lightning-tools/fiat';
 import { LightningAddress } from '@getalby/lightning-tools/lnurl';
-import { NWCClient } from '@getalby/sdk/nwc';
 import { UserProfileComponent } from '../user-profile/user-profile.component';
 import { Wallet, Wallets } from '../../services/wallets';
 
@@ -140,6 +139,7 @@ export class SupportNostriaComponent {
       const invoiceObj = await lightningAddress.requestInvoice({ satoshi });
       const invoice = invoiceObj.paymentRequest;
 
+      const { NWCClient } = await import('@getalby/sdk/nwc');
       const nwcClient = new NWCClient({ nostrWalletConnectUrl: connectionString });
       try {
         await nwcClient.payInvoice({ invoice });

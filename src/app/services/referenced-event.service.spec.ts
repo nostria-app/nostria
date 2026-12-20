@@ -32,12 +32,14 @@ function createRecord(event: Event): NostrRecord {
 describe('ReferencedEventService', () => {
   let service: ReferencedEventService;
   let databaseGetEventByIdMock: ReturnType<typeof vi.fn>;
+  const saveEvent = vi.fn<DataService['saveEventWithRelayHints']>();
   let dataGetEventByIdMock: ReturnType<typeof vi.fn>;
   let relayPoolGetEventByIdMock: ReturnType<typeof vi.fn>;
   let userRelayGetEventByIdMock: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     TestBed.resetTestingModule();
+    saveEvent.mockReset().mockResolvedValue(undefined);
     databaseGetEventByIdMock = vi.fn();
     dataGetEventByIdMock = vi.fn();
     relayPoolGetEventByIdMock = vi.fn();
@@ -57,6 +59,7 @@ describe('ReferencedEventService', () => {
           provide: DataService,
           useValue: {
             getEventById: dataGetEventByIdMock,
+            saveEventWithRelayHints: saveEvent,
             toRecord: (event: Event) => createRecord(event),
           },
         },
@@ -91,6 +94,35 @@ describe('ReferencedEventService', () => {
     expect(dataGetEventByIdMock).not.toHaveBeenCalled();
     expect(relayPoolGetEventByIdMock).not.toHaveBeenCalled();
     expect(userRelayGetEventByIdMock).not.toHaveBeenCalled();
+  });
+
+  it('renders a parent from account relays while hints, author and storage are pending', async () => {
+    const parent = createEvent('parent');
+    const pending = new Promise<never>(() => {});
+    databaseGetEventByIdMock.mockResolvedValue(null);
+    userRelayGetEventByIdMock.mockReturnValue(pending);
+    relayPoolGetEventByIdMock.mockReturnValue(pending);
+    saveEvent.mockReturnValue(pending);
+    dataGetEventByIdMock.mockResolvedValue(createRecord(parent));
+
+    const result = await service.getReferencedEvent(parent.id, {
+      authorPubkey: parent.pubkey, relayHints: ['wss://slow.example'], primaryOnly: true,
+    });
+    expect(result?.event).toBe(parent);
+    expect(saveEvent).toHaveBeenCalledWith(parent);
+    expect(dataGetEventByIdMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not automatically broaden thread searches after a miss or database error', async () => {
+    databaseGetEventByIdMock.mockRejectedValue(new Error('no storage'));
+    dataGetEventByIdMock.mockResolvedValue(null);
+    userRelayGetEventByIdMock.mockRejectedValue(new Error('offline'));
+    const result = await service.getReferencedEvent('missing', {
+      authorPubkey: 'a'.repeat(64), primaryOnly: true,
+    });
+    expect(result).toBeNull();
+    expect(dataGetEventByIdMock).toHaveBeenCalledTimes(1);
+    expect(saveEvent).not.toHaveBeenCalled();
   });
 
   it('retries author relays with bypassed cache after the first stage misses', async () => {

@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, ViewChild, ElementRef, AfterViewInit, OnDestroy, computed, effect, inject, signal, untracked, input } from '@angular/core';
 
 import { MatIconModule } from '@angular/material/icon';
-import { SocialPreviewComponent } from '../social-preview/social-preview.component';
+import { SocialPreviewListComponent } from '../social-preview/social-preview-list.component';
 import { SettingsService } from '../../services/settings.service';
 import { ContentToken, ParsingService, PendingMentionResolution } from '../../services/parsing.service';
 import { NoteContentComponent } from './note-content/note-content.component';
@@ -19,7 +19,7 @@ import { IntersectionObserverService } from '../../services/intersection-observe
     NoteContentComponent,
     MatIconModule,
     MatTooltipModule,
-    SocialPreviewComponent,
+    SocialPreviewListComponent,
     TaggedReferencesComponent,
   ],
   templateUrl: './content.component.html',
@@ -107,8 +107,8 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
         this.socialPreviews().map(preview => [normalizePreviewUrl(preview.url), preview] as const)
       );
 
+      tokens = this.removeTrailingPreviewLinks(tokens, previewsByUrl);
       tokens = this.decoratePreviewedUrlTokens(tokens, previewsByUrl);
-      tokens = this.removeTrailingSinglePreviewUrlToken(tokens, previewsByUrl);
     }
 
     if (!this.hideInlineMediaAndLinks()) {
@@ -120,13 +120,6 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
 
   // Social previews for URLs
   socialPreviews = signal<OpenGraphData[]>([]);
-
-  useProminentSocialPreviewImages = computed(() => {
-    const previewCount = this.socialPreviews().length;
-    return previewCount > 0 && previewCount <= 3;
-  });
-
-  useSingleSocialPreviewLayout = computed(() => this.socialPreviews().length === 1);
 
   // Proxy web URL from bridged content (e.g., ActivityPub/Mastodon via momostr)
   proxyWebUrl = computed<string | null>(() => {
@@ -162,33 +155,22 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
     effect(() => {
       if (!this._isVisible() && !this._hasBeenVisible()) return;
 
-      const tokens = this.contentTokens();
-      const urlTokens = tokens.filter(token => token.type === 'url');
-
-      // Collect URLs from content tokens, excluding proxy web URL (shown as globe icon instead)
-      const proxyUrl = this.proxyWebUrl();
-      const normalizedProxyUrl = proxyUrl ? normalizePreviewUrl(proxyUrl) : null;
-      const urlSet = new Set<string>(
-        urlTokens
-          .map(token => normalizePreviewUrl(token.content))
-          .filter(url => !!url && url !== normalizedProxyUrl)
-      );
-
-      if (proxyUrl) {
-        urlSet.delete(proxyUrl);
-      }
-
-      if (normalizedProxyUrl) {
-        urlSet.delete(normalizedProxyUrl);
-      }
-
-      const uniqueUrls = [...urlSet];
-
-      if (uniqueUrls.length) {
-        this.loadSocialPreviews(uniqueUrls);
-      } else {
+      const requestId = ++this.socialPreviewRequestId;
+      if (this.hideSocialPreviews() || !this.settings.settings().socialSharingPreview) {
         this.socialPreviews.set([]);
+        return;
       }
+
+      const proxyUrl = this.proxyWebUrl();
+      const excluded = proxyUrl ? normalizePreviewUrl(proxyUrl) : null;
+      const urls = this.contentTokens()
+        .filter(token => token.type === 'url')
+        .map(token => normalizePreviewUrl(token.content))
+        .filter(url => !!url && url !== excluded);
+
+      const uniqueUrls = [...new Set(urls)];
+      this.socialPreviews.set(uniqueUrls.map(url => ({ url, loading: true, error: false })));
+      uniqueUrls.forEach((url, index) => void this.loadSocialPreview(url, index, requestId));
     });
   }
 
@@ -196,6 +178,7 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
     this.setupIntersectionObserver();
   }
   ngOnDestroy() {
+    this.socialPreviewRequestId++;
     if (this.contentContainer?.nativeElement) {
       this.intersectionObserverService.unobserve(this.contentContainer.nativeElement);
     }
@@ -297,58 +280,23 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
     });
   }
 
-  private removeTrailingSinglePreviewUrlToken(tokens: ContentToken[], previewsByUrl: Map<string, OpenGraphData>): ContentToken[] {
-    if (previewsByUrl.size !== 1) {
-      return tokens;
-    }
-
-    const trailingUrlIndex = this.findTrailingPreviewUrlIndex(tokens, previewsByUrl);
-    if (trailingUrlIndex === -1) {
-      return tokens;
-    }
-
-    const trimmedTokens = [...tokens];
-    trimmedTokens.splice(trailingUrlIndex, 1);
-
-    while (trimmedTokens.length > 0) {
-      const lastToken = trimmedTokens[trimmedTokens.length - 1];
-      if (lastToken.type === 'linebreak') {
-        trimmedTokens.pop();
-        continue;
+  private removeTrailingPreviewLinks(tokens: ContentToken[], previews: Map<string, OpenGraphData>): ContentToken[] {
+    // A trailing list of bare links already has a card for each destination.
+    // Preserve links in prose and any URL excluded from the previews.
+    let end = tokens.length;
+    let removed = false;
+    while (end > 0) {
+      const token = tokens[end - 1];
+      if (token.type === 'url' && previews.has(normalizePreviewUrl(token.content))) {
+        removed = true;
+      } else if (token.type !== 'linebreak' && (token.type !== 'text' || token.content.trim())) {
+        break;
       }
-
-      if (lastToken.type === 'text' && !lastToken.content.trim()) {
-        trimmedTokens.pop();
-        continue;
-      }
-
-      break;
+      end--;
     }
-
-    return trimmedTokens;
+    return removed ? tokens.slice(0, end) : tokens;
   }
 
-  private findTrailingPreviewUrlIndex(tokens: ContentToken[], previewsByUrl: Map<string, OpenGraphData>): number {
-    for (let index = tokens.length - 1; index >= 0; index--) {
-      const token = tokens[index];
-
-      if (token.type === 'linebreak') {
-        continue;
-      }
-
-      if (token.type === 'text' && !token.content.trim()) {
-        continue;
-      }
-
-      if (token.type !== 'url') {
-        return -1;
-      }
-
-      return previewsByUrl.has(normalizePreviewUrl(token.content)) ? index : -1;
-    }
-
-    return -1;
-  }
   /**
    * Resolves pending mention profiles that timed out during initial parsing.
    * When a profile loads, updates the corresponding token in the cached tokens array.
@@ -453,40 +401,12 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
     return rect.top < viewportHeight + bottomMargin && rect.bottom > -topMargin;
   }
 
-  private async loadSocialPreviews(urls: string[]): Promise<void> {
-    const requestId = ++this.socialPreviewRequestId;
+  private async loadSocialPreview(url: string, index: number, requestId: number): Promise<void> {
+    const preview = await this.openGraphService.getOpenGraphData(url)
+      .catch(() => ({ url, loading: false, error: true }));
+    if (requestId !== this.socialPreviewRequestId) return;
 
-    this.socialPreviews.set(urls.map(url => ({
-      url,
-      loading: true,
-      error: false,
-    })));
-
-    try {
-      const previews = await this.openGraphService.getMultipleOpenGraphData(urls);
-
-      if (requestId !== this.socialPreviewRequestId) {
-        return;
-      }
-
-      this.socialPreviews.set(previews.map(preview => ({
-        ...preview,
-        url: normalizePreviewUrl(preview.url),
-        loading: false,
-      })));
-    } catch (error) {
-      console.error('Failed to load social previews:', error);
-
-      if (requestId !== this.socialPreviewRequestId) {
-        return;
-      }
-
-      this.socialPreviews.set(urls.map(url => ({
-        url,
-        loading: false,
-        error: true,
-      })));
-    }
+    this.socialPreviews.update(items => items.map((item, i) => i === index ? preview : item));
   }
 
   onNostrMentionClick(token: ContentToken) {

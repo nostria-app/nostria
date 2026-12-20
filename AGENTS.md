@@ -38,7 +38,7 @@
 
 | Fact       | Value                                                                                        |
 | ---------- | -------------------------------------------------------------------------------------------- |
-| Framework  | Angular **22.1** (standalone-only, **zoneless**, SSR + hydration)                            |
+| Framework  | Angular **22.3** (standalone-only, **zoneless**, SSR + hydration)                            |
 | Language   | TypeScript **6.0**, `strict` + `noPropertyAccessFromIndexSignature` + `strictTemplates`      |
 | UI         | Angular Material **3** (M3 tokens only), SCSS                                                |
 | Protocol   | Nostr via `nostr-tools`                                                                      |

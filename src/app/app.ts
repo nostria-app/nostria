@@ -38,7 +38,6 @@ import {
 import { LayoutService } from './services/layout.service';
 import { ApplicationStateService } from './services/application-state.service';
 import { MatFormFieldModule } from '@angular/material/form-field';
-import { QrcodeScanDialogComponent } from './components/qrcode-scan-dialog/qrcode-scan-dialog.component';
 import { ApplicationService } from './services/application.service';
 import { NPubPipe } from './pipes/npub.pipe';
 import { AgoPipe } from './pipes/ago.pipe';
@@ -48,7 +47,6 @@ import { NotificationService } from './services/notification.service';
 import { ContentNotificationService } from './services/content-notification.service';
 import { MatBottomSheet, MatBottomSheetModule } from '@angular/material/bottom-sheet';
 import { CreateOptionsSheetComponent } from './components/create-options-sheet/create-options-sheet.component';
-import { LoginDialogComponent } from './components/login-dialog/login-dialog.component';
 import { WelcomeComponent } from './components/welcome/welcome.component';
 import { SearchService } from './services/search.service';
 import { MediaPlayerComponent } from './components/media-player/media-player.component';
@@ -1518,7 +1516,8 @@ export class App implements OnInit, OnDestroy {
     );
   }
 
-  qrScan() {
+  async qrScan(): Promise<void> {
+    const { QrcodeScanDialogComponent } = await import('./components/qrcode-scan-dialog/qrcode-scan-dialog.component');
     const dialogRef = this.dialog.open(QrcodeScanDialogComponent, {
       data: { did: '' },
       width: '100vw',
@@ -2554,7 +2553,8 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  showLoginDialog(): void {
+  async showLoginDialog(): Promise<void> {
+    const { LoginDialogComponent } = await import('./components/login-dialog/login-dialog.component');
     this.dialog.open(LoginDialogComponent, {
       width: '450px',
       maxWidth: '95vw',

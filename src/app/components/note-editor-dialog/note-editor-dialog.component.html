@@ -173,7 +173,7 @@
           <!-- Mention Autocomplete positioned relative to textarea -->
           @if (mentionConfig()) {
           <app-mention-autocomplete [config]="mentionConfig()" [position]="mentionPosition()" [maxResults]="100"
-            [maxHeight]="400" (mentionSelected)="onMentionSelected($event)"
+            [maxHeight]="mentionPosition().maxHeight" (mentionSelected)="onMentionSelected($event)"
             (dismissed)="onMentionDismissed()"></app-mention-autocomplete>
           }
 

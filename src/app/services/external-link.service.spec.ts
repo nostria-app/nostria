@@ -2,6 +2,7 @@ import { DOCUMENT } from '@angular/common';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import { emit } from '@tauri-apps/api/event';
 import { ExternalLinkService } from './external-link.service';
 import { PlatformService } from './platform.service';
 
@@ -14,11 +15,11 @@ describe('ExternalLinkService in WebView2', () => {
     clearMocks();
   });
 
-  it('opens YouTube sign-in once per click, including Ctrl and Shift clicks', async () => {
+  it('uses WebView2 for the player sign-in link and the browser for modified or ordinary links', async () => {
     const doc = document.implementation.createHTMLDocument();
     const invoke = vi.fn();
     vi.stubGlobal('isTauri', true);
-    mockIPC(invoke);
+    mockIPC(invoke, { shouldMockEvents: true });
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
@@ -32,7 +33,23 @@ describe('ExternalLinkService in WebView2', () => {
     link.href = 'https://www.youtube.com/signin?next=%2Fwatch%3Fv%3DdQw4w9WgXcQ';
     link.target = '_blank';
     doc.body.append(link);
-    for (const modifiers of [{}, { ctrlKey: true }, { shiftKey: true }]) {
+    link.className = 'youtube-sign-in';
+    const normalClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+    link.dispatchEvent(normalClick);
+    expect(normalClick.defaultPrevented).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+
+    const closed = vi.fn();
+    link.addEventListener('youtubeSignInClosed', closed);
+    const active = vi.spyOn(doc, 'activeElement', 'get').mockReturnValue(link);
+    await emit('youtube-sign-in-window', true);
+    active.mockReturnValue(doc.body);
+    await emit('youtube-sign-in-window', false);
+    expect(closed).toHaveBeenCalledOnce();
+    active.mockRestore();
+
+    for (const modifiers of [{ ctrlKey: true }, { shiftKey: true }, {}]) {
+      if (!modifiers.ctrlKey && !modifiers.shiftKey) link.className = '';
       const click = new MouseEvent('click', { bubbles: true, cancelable: true, ...modifiers });
       link.dispatchEvent(click);
       expect(click.defaultPrevented).toBe(true);

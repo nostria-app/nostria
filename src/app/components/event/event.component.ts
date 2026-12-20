@@ -76,7 +76,7 @@ import { ShareArticleDialogComponent, ShareArticleDialogData } from '../share-ar
 import { CustomDialogService } from '../../services/custom-dialog.service';
 import { IntersectionObserverService } from '../../services/intersection-observer.service';
 import { ParsingService } from '../../services/parsing.service';
-import { SocialPreviewComponent } from '../social-preview/social-preview.component';
+import { SocialPreviewListComponent } from '../social-preview/social-preview-list.component';
 import { MediaPreviewDialogComponent } from '../media-preview-dialog/media-preview.component';
 import { InlineVideoPlayerComponent } from '../inline-video-player/inline-video-player.component';
 import { HapticsService } from '../../services/haptics.service';
@@ -167,7 +167,7 @@ export function getTaggedXUrl(event?: Event | null): string | undefined {
     ReportedContentComponent,
     ZapButtonComponent,
     ContentWarningComponent,
-    SocialPreviewComponent,
+    SocialPreviewListComponent,
     ReactionSummaryComponent,
     InlineVideoPlayerComponent,
   ],

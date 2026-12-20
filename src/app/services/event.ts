@@ -3,6 +3,7 @@ import { Event, kinds, nip19, Filter } from 'nostr-tools';
 import { firstValueFrom } from 'rxjs';
 import { LoggerService } from './logger.service';
 import { DataService } from './data.service';
+import { ReferencedEventService } from './referenced-event.service';
 import { UtilitiesService } from './utilities.service';
 import { NostrService } from './nostr.service';
 import { EventData } from '../data-resolver';
@@ -35,7 +36,6 @@ import { RepostService } from './repost.service';
 import { ImageCacheService } from './image-cache.service';
 import { DeletionFilterService } from './deletion-filter.service';
 import { AccountLocalStateService } from './account-local-state.service';
-import { NoteEditorDialogComponent } from '../components/note-editor-dialog/note-editor-dialog.component';
 
 export interface Reaction {
   emoji: string;
@@ -152,6 +152,7 @@ export class EventService {
   private readonly nostrService = inject(NostrService);
   private readonly discoveryRelay = inject(DiscoveryRelayService);
   private readonly userDataService = inject(UserDataService);
+  private readonly referencedEvents = inject(ReferencedEventService);
   private readonly onDemand = inject(OnDemandUserDataService);
   private readonly cache = inject(Cache);
   private readonly dialog = inject(MatDialog);
@@ -995,78 +996,20 @@ export class EventService {
       return item.event;
     }
 
-    try {
-      // Strategy: Try multiple sources in order of efficiency
-      // 0. Relay hints (if provided in nevent) - fastest when available
-      // 1. Local database (fastest, no network)
-      // 2. Author's relays (if author provided in nevent) - most likely to have the event
-      // 3. Account relays - for events from followed accounts
-      // 4. Discovery relays - broad coverage fallback
-      // This ensures we find events even if the author's relay list isn't discoverable
+    return this.loadEventById(hex, author, relayHints);
+  }
 
-      // First, always check local database regardless of author
-      const cachedEvent = await this.database.getEventById(hex);
-      if (cachedEvent) {
-        this.logger.info('Loaded event from local database:', cachedEvent.id);
-        return cachedEvent;
-      }
-
-      // Try relay hints first if provided (with short timeout)
-      if (relayHints && relayHints.length > 0) {
-        this.logger.debug('Trying relay hints from nevent:', relayHints);
-        try {
-          const event = await this.relayPool.get(
-            relayHints,
-            { ids: [hex] },
-            2000 // Short timeout since we have specific hints
-          );
-          if (event) {
-            this.logger.info('Loaded event from relay hints:', event.id);
-            await this.database.saveEvent(event);
-            return event;
-          }
-          this.logger.debug('Event not found via relay hints, falling back to normal flow');
-        } catch (error) {
-          this.logger.debug('Failed to fetch from relay hints:', error);
-          // Continue with normal flow
-        }
-      }
-
-      if (author) {
-        // Try to get from user data service with author pubkey
-        try {
-          const event = await this.userDataService.getEventById(author, hex, { cache: true, ttl: minutes.five, save: true });
-
-          if (event) {
-            this.logger.info('Loaded event from author relays:', event.event.id);
-            return event.event;
-          }
-        } catch (error) {
-          this.logger.error('Error loading event from user data service:', error);
-        }
-      }
-
-      // Fallback: Try account relays
-      // This helps when the author's relay list isn't discoverable but the event
-      // is available on the current account's relays (e.g., for followed accounts)
-      try {
-        const event = await this.data.getEventById(hex, { cache: true, ttl: minutes.five, save: true });
-
-        if (event) {
-          this.logger.info('Loaded event from account relays:', event.event.id);
-          return event.event;
-        }
-      } catch (error) {
-        this.logger.error('Error loading event from account relays:', error);
-      }
-
-      // If event not found through normal means, we return null.
-      // Deep resolution should be triggered manually by the user in the UI.
-      return null;
-    } catch (error) {
-      this.logger.error('Error in getEventFromUrl:', error);
-      return null;
-    }
+  private async loadEventById(
+    eventId: string,
+    author: string | null | undefined,
+    relayHints?: string[],
+  ): Promise<Event | null> {
+    const record = await this.referencedEvents.getReferencedEvent(eventId, {
+      authorPubkey: author ?? undefined,
+      relayHints,
+      primaryOnly: true,
+    });
+    return record?.event ?? null;
   }
 
   /**
@@ -2046,66 +1989,9 @@ export class EventService {
       );
 
       return record?.event || null;
-    } else {
-      // This is a regular event ID
-      const cachedEvent = await this.database.getEventById(eventRef);
-      if (cachedEvent) {
-        this.logger.info(`[loadParentEvent] Found event ${eventRef.slice(0, 16)} in local database`);
-        return cachedEvent;
-      }
-
-      // First, try relay hints if provided (these are from e-tag and p-tag relay hints)
-      if (relayHints && relayHints.length > 0) {
-        this.logger.info(`[loadParentEvent] Trying relay hints first for event ${eventRef.slice(0, 16)}:`, relayHints);
-        try {
-          const event = await this.relayPool.getEventById(relayHints, eventRef, 3000);
-          if (event) {
-            this.logger.info(`[loadParentEvent] Found event ${eventRef.slice(0, 16)} via relay hints`);
-            return event;
-          }
-          this.logger.info(`[loadParentEvent] Event ${eventRef.slice(0, 16)} not found via relay hints, falling back to author relays`);
-        } catch (error) {
-          this.logger.warn(`[loadParentEvent] Error querying relay hints:`, error);
-        }
-      }
-
-      // Fall back to using author's relays
-      if (author) {
-        this.logger.info(`[loadParentEvent] Trying author ${author.slice(0, 8)} relays for event ${eventRef.slice(0, 16)}`);
-        const record = await this.userDataService.getEventById(author, eventRef, {
-          cache: true,
-          ttl: minutes.five,
-          save: true,
-        });
-
-        if (record) {
-          this.logger.info(`[loadParentEvent] Found event ${eventRef.slice(0, 16)} via author relays or database`);
-          return record.event;
-        }
-
-        this.logger.warn(`[loadParentEvent] Event ${eventRef.slice(0, 16)} NOT FOUND via author ${author.slice(0, 8)} relays or database`);
-      } else {
-        this.logger.warn(`[loadParentEvent] No author available for event ${eventRef.slice(0, 16)}; skipping author relay lookup`);
-      }
-
-      try {
-        const fallbackRecord = await this.data.getEventById(eventRef, {
-          cache: true,
-          ttl: minutes.five,
-          save: true,
-        });
-
-        if (fallbackRecord) {
-          this.logger.info(`[loadParentEvent] Found event ${eventRef.slice(0, 16)} via account relays fallback`);
-          return fallbackRecord.event;
-        }
-      } catch (error) {
-        this.logger.warn(`[loadParentEvent] Account relay fallback failed for event ${eventRef.slice(0, 16)}:`, error);
-      }
-
-      this.logger.warn(`[loadParentEvent] Event ${eventRef.slice(0, 16)} could not be loaded from any parent lookup strategy`);
-      return null;
     }
+
+    return this.loadEventById(eventRef, author, relayHints);
   }
 
   /**
@@ -2705,6 +2591,8 @@ export class EventService {
 
   // Handler methods for different creation types
   async createNote(data: NoteEditorDialogData = {}): Promise<{ published: boolean; event?: Event } | undefined> {
+    const { NoteEditorDialogComponent } = await import('../components/note-editor-dialog/note-editor-dialog.component');
+
     // Determine dialog title based on context
     let title = 'Create Note';
     if (data.replyTo) {

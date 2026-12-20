@@ -706,6 +706,17 @@ Observed relays in IndexedDB (`observedRelays`) store whether the relay speaks `
 
 Feed cards fire COUNT in parallel with the existing interaction REQ. COUNT updates reaction / reply / zap / repost badges immediately; the REQ still loads the actual events for emoji breakdowns and the thread pane.
 
+### Exact event lookups
+
+Thread pages, parent notes and embedded references use `ReferencedEventService`. It checks IndexedDB
+first, then queries relay hints, account relays and the author's relays concurrently. It returns
+the first match and saves it with relay hints in the background. Embedded references can retry
+with discovery relays. Thread pages leave broader discovery to the user.
+
+For public reads with one complete NIP-01 event ID, `getRelayEvent` closes the subscription on
+the first verified match, end of stored events or timeout. Other filters retain the pool's newest
+event selection. Requests that explicitly require relay authentication keep the NIP-42 path.
+
 ### AccountRelayService
 
 Manages the authenticated user's relay connections:

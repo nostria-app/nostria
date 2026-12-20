@@ -525,10 +525,14 @@
           <!-- <app-shoutout-overlay></app-shoutout-overlay> -->
           @for (widget of runesSettings.visibleSidebarWidgets(); track widget) {
           @if (widget === 'favorites') {
-          <app-favorites-overlay></app-favorites-overlay>
+          @defer (on immediate) {
+            <app-favorites-overlay></app-favorites-overlay>
+          }
           }
           @if (widget === 'runes') {
-          <app-runes-sidebar></app-runes-sidebar>
+          @defer (on immediate) {
+            <app-runes-sidebar></app-runes-sidebar>
+          }
           }
           }
           <button mat-icon-button class="right-sidebar-hide" (click)="toggleRightSidebar()"
@@ -554,13 +558,17 @@
   }
 
   <!-- Chat widget - desktop only, bottom right corner -->
-  <app-chat-widget></app-chat-widget>
+  @defer (when !layout.isHandset() && app.authenticated()) {
+    <app-chat-widget></app-chat-widget>
+  }
   <app-tts-sequence-player></app-tts-sequence-player>
 
   <!-- Media player - desktop: normal footer (unless docked to sidebar or toolbar) -->
   @if (layout.showMediaPlayer() && !layout.isHandset() && !layout.mediaPlayerInSidebar() &&
   !layout.mediaPlayerInToolbar()) {
-  <app-media-player></app-media-player>
+  @defer (on immediate) {
+    <app-media-player></app-media-player>
+  }
   }
 
   <!-- Mobile: cube container with nav + media player faces -->
@@ -620,7 +628,9 @@
           </button>
 
           <div class="cube-player-main">
-            <app-media-player></app-media-player>
+            @defer (on immediate) {
+              <app-media-player></app-media-player>
+            }
           </div>
         </div>
         } @else {
@@ -648,7 +658,9 @@
 
 <!-- Standalone login dialog -->
 @if (layout.showStandaloneLogin()) {
-<app-standalone-login-dialog (closed)="layout.handleLoginDialogClose()" />
+@defer (on immediate) {
+  <app-standalone-login-dialog (closed)="layout.handleLoginDialogClose()" />
+}
 }
 <!-- Terms of Use Dialog -->
 @if (layout.showTermsDialog()) {
@@ -656,7 +668,9 @@
 }
 <!-- Feed Edit Dialog -->
 @if (showFeedEditDialog()) {
-<app-new-feed-dialog [icons]="feedIconOptions" [feed]="editingFeed()" (closed)="onFeedEditDialogClosed($event)" />
+@defer (on immediate) {
+  <app-new-feed-dialog [icons]="feedIconOptions" [feed]="editingFeed()" (closed)="onFeedEditDialogClosed($event)" />
+}
 }
 
 <!-- Global menu definitions - must be outside all conditional blocks for template scope -->

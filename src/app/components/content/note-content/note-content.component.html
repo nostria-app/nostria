@@ -258,6 +258,7 @@
 <div class="media-container youtube-container" [class.youtube-short]="token.isYouTubeShort">
   @if (active && !rejected && token.processedUrl) {
   <iframe appYouTubeEmbed [src]="token.processedUrl" title="YouTube" i18n-title="@@home.youtube"
+    (youtubeSignInClosed)="retryYouTubeAfterSignIn(token.id)"
     (stalledChange)="youtubePlayback.set({ id: token.id, state: $event ? 'stalled' : 'inline' })"
     (embedRejected)="youtubePlayback.set({ id: token.id, state: 'rejected' })"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -305,7 +306,8 @@
 }
 @if (active && token.youtubeId && isDesktopTauri()) {
 <span aria-hidden="true"> · </span>
-<a class="preview-link" href="https://www.youtube.com/signin?next=%2Fwatch%3Fv%3D{{ token.youtubeId }}"
+<a class="preview-link youtube-sign-in" href="https://www.youtube.com/signin?next=%2Fwatch%3Fv%3D{{ token.youtubeId }}"
+  (youtubeSignInClosed)="retryYouTubeAfterSignIn(token.id)"
   target="_blank" rel="noopener noreferrer" (click)="$event.stopPropagation()">
   <span class="preview-link-label" i18n="@@login.sign-in">Sign In</span>
   <mat-icon class="preview-link-icon">open_in_new</mat-icon>

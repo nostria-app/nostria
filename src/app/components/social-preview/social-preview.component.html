@@ -1,5 +1,23 @@
 @if (preview(); as preview) {
-@if (preview.previewType === 'x-post' && safeEmbedHtml()) {
+@if (inStrip()) {
+<a class="strip-link" [href]="url()" [attr.data-url]="url()" [title]="url()" target="_blank"
+  rel="noopener noreferrer" [attr.aria-busy]="preview.loading">
+  <div class="strip-cover">
+    @if (preview.image && failedImage() !== preview.image) {
+    <img [src]="preview.image" alt="" loading="lazy" decoding="async" (error)="failedImage.set(preview.image)" />
+    } @else {
+    <mat-icon aria-hidden="true">link</mat-icon>
+    }
+    @if (preview.title || preview.siteName || destination().path; as title) {
+    <span class="strip-title"><span dir="auto">{{ title }}</span></span>
+    }
+  </div>
+  <span class="strip-source">
+    <bdi>{{ destination().host }}</bdi>
+    <mat-icon aria-hidden="true">north_east</mat-icon>
+  </span>
+</a>
+} @else if (preview.previewType === 'x-post' && safeEmbedHtml()) {
 <div class="social-preview-card x-preview-card" [attr.data-url]="preview.url">
   <mat-card class="x-preview-shell">
     <div class="x-embed-host" #xEmbedHost [innerHTML]="safeEmbedHtml()"></div>

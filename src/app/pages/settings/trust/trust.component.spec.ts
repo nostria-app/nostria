@@ -9,7 +9,7 @@ describe('TrustSettingsComponent', () => {
 
     it('should include Brainstorm as a fallback relay', () => {
       const urls = KNOWN_PROVIDERS.map(provider => provider.relayUrl);
-      expect(urls).toContain('wss://nip85.nosfabrica.com');
+      expect(urls).toContain('wss://scores.brainstorm.world');
     });
 
     it('should have only one fallback relay', () => {

@@ -26,51 +26,41 @@ export interface OpenGraphData {
 export class OpenGraphService {
   private document = inject(DOCUMENT);
   private sanitizer = inject(DomSanitizer);
-  private cache = new Map<string, OpenGraphData>();
-  // Bound the cache to prevent unbounded memory growth while browsing feeds with
-  // many link previews. LRU-ish: oldest entry evicted when limit is exceeded.
+  // Cache the request itself so duplicate cards share work even during the first render.
+  private readonly cache = new Map<string, Promise<OpenGraphData>>();
   private readonly MAX_CACHE_SIZE = 500;
 
-  private setCacheEntry(key: string, value: OpenGraphData): void {
-    if (this.cache.has(key)) {
-      this.cache.delete(key);
-    } else if (this.cache.size >= this.MAX_CACHE_SIZE) {
-      const oldestKey = this.cache.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.cache.delete(oldestKey);
-      }
-    }
-    this.cache.set(key, value);
-  }
-
-  /**
-   * Fetches OpenGraph metadata for a given URL
-   * @param url The URL to fetch metadata for
-   * @returns A promise that resolves to OpenGraph data
-   */
   async getOpenGraphData(url: string): Promise<OpenGraphData> {
     const normalizedUrl = normalizePreviewUrl(url);
-    const cacheKey = this.getCacheKey(normalizedUrl);
-
     if (this.shouldSkipPreview(normalizedUrl)) {
-      const blockedData = this.createBlockedPreview(normalizedUrl);
-
-      this.setCacheEntry(cacheKey, blockedData);
-      return blockedData;
+      return this.createBlockedPreview(normalizedUrl);
     }
 
-    // Check cache first
-    if (this.cache.has(cacheKey)) {
-      return this.cache.get(cacheKey)!;
+    const key = this.getCacheKey(normalizedUrl);
+    const cached = this.cache.get(key);
+    if (cached) return cached;
+
+    if (this.cache.size >= this.MAX_CACHE_SIZE) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) this.cache.delete(oldest);
     }
 
+    const request = this.fetchPreview(normalizedUrl);
+    this.cache.set(key, request);
+    const result = await request;
+    if (result.error && this.cache.get(key) === request) {
+      this.cache.delete(key);
+    }
+    return result;
+  }
+
+  private async fetchPreview(normalizedUrl: string): Promise<OpenGraphData> {
     try {
       if (isXStatusUrl(normalizedUrl)) {
         try {
           const xPostEmbed = await this.getXPostEmbedData(normalizedUrl);
 
           if (xPostEmbed) {
-            this.setCacheEntry(cacheKey, xPostEmbed);
             return xPostEmbed;
           }
         } catch (error) {
@@ -78,11 +68,10 @@ export class OpenGraphService {
         }
       }
 
-      // Updated to use the proxy endpoint that returns JSON directly
       const proxyUrl = `https://metadata.nostria.app/og?url=${encodeURIComponent(normalizedUrl)}`;
 
       const response = await fetch(proxyUrl, {
-        method: 'GET',
+        signal: AbortSignal.timeout(10_000),
         headers: {
           Accept: 'application/json',
         },
@@ -100,7 +89,7 @@ export class OpenGraphService {
         url: normalizedUrl,
         title: jsonData.title,
         description: jsonData.description,
-        image: jsonData.image,
+        image: this.resolveImage(jsonData.image, normalizedUrl),
         imageWidth: jsonData.imageWidth ? parseInt(jsonData.imageWidth, 10) : undefined,
         imageHeight: jsonData.imageHeight ? parseInt(jsonData.imageHeight, 10) : undefined,
         siteName: jsonData.siteName || jsonData.site_name,
@@ -111,35 +100,21 @@ export class OpenGraphService {
         error: false,
       };
 
-      const enrichedMetadata = this.enrichYouTubePreview(metadata, normalizedUrl);
-
-      // Ensure image URLs are absolute
-      if (enrichedMetadata.image && !enrichedMetadata.image.match(/^https?:\/\//)) {
-        enrichedMetadata.image = this.resolveUrl(enrichedMetadata.image, normalizedUrl);
-      }
-
-      // Cache the result
-      this.setCacheEntry(cacheKey, enrichedMetadata);
-      return enrichedMetadata;
+      return this.enrichYouTubePreview(metadata, normalizedUrl);
     } catch (error) {
       console.error(`Error fetching OpenGraph data for ${normalizedUrl}:`, error);
 
       const youtubeFallback = this.createYouTubeFallbackPreview(normalizedUrl);
       if (youtubeFallback) {
-        this.setCacheEntry(cacheKey, youtubeFallback);
         return youtubeFallback;
       }
 
-      const errorData: OpenGraphData = {
+      return {
         url: normalizedUrl,
         loading: false,
         error: true,
         errorMessage: error instanceof Error ? error.message : 'Failed to fetch metadata',
       };
-
-      // Cache the error result too, but with a shorter TTL in a real app
-      this.setCacheEntry(cacheKey, errorData);
-      return errorData;
     }
   }
 
@@ -235,7 +210,7 @@ export class OpenGraphService {
     }
 
     const response = await fetch(endpoint.toString(), {
-      method: 'GET',
+      signal: AbortSignal.timeout(10_000),
       headers: {
         Accept: 'application/json',
       },
@@ -287,22 +262,16 @@ export class OpenGraphService {
     return html.replace(/<script[\s\S]*?<\/script>/gi, '').trim();
   }
 
-  /**
-   * Resolves relative URLs to absolute URLs
-   */
-  private resolveUrl(urlString: string, base: string): string {
+  private resolveImage(value: unknown, pageUrl: string): string | undefined {
+    if (typeof value !== 'string' || !value.trim()) return undefined;
     try {
-      // Check if the URL is already absolute
-      if (urlString.match(/^(https?:)?\/\//i)) {
-        return urlString.startsWith('//') ? `https:${urlString}` : urlString;
-      }
-
-      // Resolve relative URL
-      const baseUrl = new URL(base);
-      return new URL(urlString, baseUrl.origin).toString();
-    } catch (e) {
-      console.error('Error resolving URL:', e);
-      return urlString;
+      const image = new URL(value, pageUrl);
+      if (image.username || image.password) return undefined;
+      // Some HTTPS pages, including Fountain episodes, advertise HTTP artwork.
+      if (image.protocol === 'http:') image.protocol = 'https:';
+      return image.protocol === 'https:' ? image.href : undefined;
+    } catch {
+      return undefined;
     }
   }
 

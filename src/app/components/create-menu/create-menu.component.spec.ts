@@ -16,6 +16,7 @@ describe('CreateMenuComponent', () => {
         openMessages: vi.fn(),
         createFollowSet: vi.fn(),
         openMusicUpload: vi.fn(),
+        openPodcastPublish: vi.fn(),
         openLiveStreamDialog: vi.fn(),
     };
 
@@ -51,13 +52,13 @@ describe('CreateMenuComponent', () => {
         expect(labels).toEqual(['Note', 'Article', 'Media', 'Message']);
     });
 
-    it('should have 5 more options', () => {
-        expect(component.moreOptions.length).toBe(5);
+    it('should have 6 more options', () => {
+        expect(component.moreOptions.length).toBe(6);
     });
 
-    it('should have List, Video Clip, Audio Clip, Music Track, Live Stream as more options', () => {
+    it('should have List, Video Clip, Audio Clip, Music Track, Podcast Episode, Live Stream as more options', () => {
         const labels = component.moreOptions.map(o => o.label);
-        expect(labels).toEqual(['List', 'Video Clip', 'Audio Clip', 'Music Track', 'Live Stream']);
+        expect(labels).toEqual(['List', 'Video Clip', 'Audio Clip', 'Music Track', 'Podcast Episode', 'Live Stream']);
     });
 
     it('should not show more options by default', () => {
@@ -99,7 +100,7 @@ describe('CreateMenuComponent', () => {
         await fixture.whenStable();
 
         const moreOptions = (fixture.nativeElement as HTMLElement).querySelectorAll('.more-options .menu-item');
-        expect(moreOptions.length).toBe(5);
+        expect(moreOptions.length).toBe(6);
     });
 
     it('should call correct actions for more options', () => {
@@ -115,7 +116,10 @@ describe('CreateMenuComponent', () => {
         component.onItemClick(component.moreOptions[3]); // Music Track
         expect(mockLayoutService.openMusicUpload).toHaveBeenCalled();
 
-        component.onItemClick(component.moreOptions[4]); // Live Stream
+        component.onItemClick(component.moreOptions[4]); // Podcast Episode
+        expect(mockLayoutService.openPodcastPublish).toHaveBeenCalled();
+
+        component.onItemClick(component.moreOptions[5]); // Live Stream
         expect(mockLayoutService.openLiveStreamDialog).toHaveBeenCalled();
     });
 });

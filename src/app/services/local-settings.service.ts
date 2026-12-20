@@ -215,7 +215,7 @@ const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
   addClientTag: true,
   showClientTag: true,
   trustEnabled: true,
-  trustRelay: 'wss://nip85.nosfabrica.com',
+  trustRelay: 'wss://scores.brainstorm.world',
   startOnLastRoute: true,
   startFeedsOnLastEvent: true,
   featuredFeedCardsEnabled: true,

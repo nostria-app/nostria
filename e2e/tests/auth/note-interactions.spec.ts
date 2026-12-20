@@ -83,11 +83,15 @@ test.describe('Note interactions @auth', () => {
     await expect(card.locator('.youtube-container iframe'))
       .toHaveAttribute('src', /youtube\.com\/embed\/dQw4w9WgXcQ\?/);
     await expect(card.locator('.youtube-container iframe')).not.toHaveAttribute('src', /autoplay=1/);
-    await expect(card.locator('a.preview-link')).toHaveAttribute('href', video);
+    await expect(card.locator('a.preview-link:not(.youtube-sign-in)')).toHaveAttribute('href', video);
     const player = card.locator('.youtube-container iframe');
     const embed = new URL((await player.getAttribute('src'))!);
     expect(embed.searchParams.get('origin')).toBe(new URL(page.url()).origin);
     await expect(player).toHaveAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    await expect(player).toHaveAttribute('title', 'Playing');
+    await player.evaluate(frame => frame.setAttribute('data-before-sign-in', 'true'));
+    await player.dispatchEvent('youtubeSignInClosed');
+    await expect(player).not.toHaveAttribute('data-before-sign-in', 'true');
     await expect(player).toHaveAttribute('title', 'Playing');
     await player.dispatchEvent('reject-video');
     const fallback = card.locator('.youtube-fallback a');

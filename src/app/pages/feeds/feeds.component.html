@@ -494,6 +494,8 @@
 
 <!-- New Feed Dialog -->
 @if (showNewFeedDialog()) {
-<app-new-feed-dialog [icons]="feedIcons" [feed]="editingFeed()" (closed)="onFeedDialogClosed($event)">
-</app-new-feed-dialog>
+@defer (on immediate) {
+  <app-new-feed-dialog [icons]="feedIcons" [feed]="editingFeed()" (closed)="onFeedDialogClosed($event)">
+  </app-new-feed-dialog>
+}
 }

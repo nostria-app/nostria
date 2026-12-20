@@ -354,9 +354,7 @@ export class DataService implements OnDestroy {
     }
 
     if (options?.save && eventFromRelays) {
-      await this.database.saveEvent(event);
-      // Process relay hints when saving events from relays
-      await this.processEventForRelayHints(event);
+      await this.saveEventWithRelayHints(event);
     }
 
     return record;
@@ -1483,6 +1481,11 @@ export class DataService implements OnDestroy {
     }
 
     return records;
+  }
+
+  async saveEventWithRelayHints(event: Event): Promise<void> {
+    await this.database.saveEvent(event);
+    await this.processEventForRelayHints(event);
   }
 
   /**

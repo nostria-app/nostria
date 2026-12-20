@@ -1,6 +1,5 @@
-import { inject, signal, Service } from '@angular/core';
+import { inject, Service } from '@angular/core';
 import { NostrService } from './nostr.service';
-import { LoggerService } from './logger.service';
 
 interface ApiEnvelope<T> {
   code?: number;
@@ -48,43 +47,43 @@ type RawConfigTag = [unknown, unknown, unknown, ...unknown[]];
 @Service()
 export class BrainstormWotApiService {
   private readonly nostr = inject(NostrService);
-  private readonly logger = inject(LoggerService);
-
-  private readonly baseUrl = 'https://brainstormserver.nosfabrica.com';
-  private readonly authToken = signal<string | null>(null);
-  private readonly authenticatedPubkey = signal<string | null>(null);
+  private readonly baseUrl = 'https://api.brainstorm.world';
+  private session?: { pubkey: string; token: Promise<string> };
 
   async authenticate(pubkey: string): Promise<void> {
     await this.ensureAuthToken(pubkey);
   }
 
-  async getLatestGraperank(pubkey: string): Promise<BrainstormRequestInstance | null> {
-    const token = await this.ensureAuthToken(pubkey);
-    const response = await this.fetchJson<ApiEnvelope<BrainstormRequestInstance | null>>(
-      `${this.baseUrl}/user/graperankResult`,
-      {
-        headers: {
-          access_token: token,
-        },
-      },
-    );
-
-    return response.data;
+  getLatestGraperank(pubkey: string): Promise<BrainstormRequestInstance | null> {
+    return this.requestGraperank(pubkey, 'graperankResult', 'GET');
   }
 
-  async startGraperank(pubkey: string): Promise<BrainstormRequestInstance | null> {
-    const token = await this.ensureAuthToken(pubkey);
-    const response = await this.fetchJson<ApiEnvelope<BrainstormRequestInstance | null>>(
-      `${this.baseUrl}/user/graperank`,
-      {
-        method: 'POST',
-        headers: {
-          access_token: token,
-        },
-      },
-    );
+  startGraperank(pubkey: string): Promise<BrainstormRequestInstance | null> {
+    return this.requestGraperank(pubkey, 'graperank', 'POST');
+  }
 
-    return response.data;
+  private async requestGraperank(
+    pubkey: string,
+    endpoint: string,
+    method: 'GET' | 'POST',
+  ): Promise<BrainstormRequestInstance | null> {
+    const request = async () => {
+      const token = this.ensureAuthToken(pubkey);
+      const response = await fetch(`${this.baseUrl}/user/${endpoint}`, {
+        method,
+        headers: { Authorization: `Bearer ${await token}` },
+      });
+      if (response.status === 401 && this.session?.token === token) {
+        this.session = undefined;
+      }
+      return response;
+    };
+
+    const response = await request();
+    const result = await this.readJson<ApiEnvelope<BrainstormRequestInstance | null>>(
+      response.status === 401 ? await request() : response,
+    );
+    return result.data;
   }
 
   async getSetup(customerPubkey: string): Promise<BrainstormSetup> {
@@ -97,24 +96,39 @@ export class BrainstormWotApiService {
     };
   }
 
-  private async ensureAuthToken(pubkey: string): Promise<string> {
-    const cachedToken = this.authToken();
-    if (cachedToken && this.authenticatedPubkey() === pubkey) {
-      return cachedToken;
+  private ensureAuthToken(pubkey: string): Promise<string> {
+    if (this.session?.pubkey === pubkey) {
+      return this.session.token;
     }
 
+    const token = this.login(pubkey).catch(error => {
+      if (this.session?.token === token) {
+        this.session = undefined;
+      }
+      throw error;
+    });
+    this.session = { pubkey, token };
+    return token;
+  }
+
+  private async login(pubkey: string): Promise<string> {
     const challengeResponse = await this.fetchJson<ApiEnvelope<ChallengeResponse>>(
       `${this.baseUrl}/authChallenge/${pubkey}`,
     );
 
     const verificationUrl = `${this.baseUrl}/authChallenge/${pubkey}/verify`;
     const challenge = challengeResponse.data.challenge;
-    const unsignedEvent = this.nostr.createEvent(27235, '', [
-      ['u', verificationUrl],
-      ['method', 'POST'],
-      ['challenge', challenge],
+    if (typeof challenge !== 'string' || !challenge) {
+      throw new Error('Missing Brainstorm login challenge');
+    }
+    // Brainstorm session login uses a NIP-42 kind, distinct from per-request NIP-98.
+    const unsignedEvent = this.nostr.createEvent(22242, '', [
       ['t', 'brainstorm_login'],
+      ['challenge', challenge],
     ]);
+    if (unsignedEvent.pubkey !== pubkey) {
+      throw new Error('Brainstorm account changed during login');
+    }
     const signedEvent = await this.nostr.signEvent(unsignedEvent);
 
     const verificationResponse = await this.fetchJson<ApiEnvelope<AuthTokenResponse>>(
@@ -131,13 +145,17 @@ export class BrainstormWotApiService {
     );
 
     const token = verificationResponse.data.token;
-    this.authToken.set(token);
-    this.authenticatedPubkey.set(pubkey);
+    if (typeof token !== 'string' || !token) {
+      throw new Error('Missing Brainstorm session token');
+    }
     return token;
   }
 
   private async fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(url, init);
+    return this.readJson<T>(await fetch(url, init));
+  }
+
+  private async readJson<T>(response: Response): Promise<T> {
     if (!response.ok) {
       const body = await response.text();
       throw new Error(`Request failed (${response.status}): ${body || 'Unknown error'}`);

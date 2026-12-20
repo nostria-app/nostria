@@ -28,7 +28,7 @@ import { AudioRecordDialogComponent } from '../pages/media/audio-record-dialog/a
 import { ConfirmDialogComponent } from '../components/confirm-dialog/confirm-dialog.component';
 import { MediaService, MediaItem } from './media.service';
 import { MediaPublishDialogComponent, MediaPublishOptions } from '../pages/media/media-publish-dialog/media-publish-dialog.component';
-import { MediaCreatorDialogComponent, MediaCreatorResult } from '../pages/media/media-creator-dialog/media-creator-dialog.component';
+import type { MediaCreatorResult } from '../pages/media/media-creator-dialog/media-creator-dialog.component';
 import { NostrService } from './nostr.service';
 import { PublishService } from './publish.service';
 import { CustomDialogService, CustomDialogRef } from './custom-dialog.service';
@@ -2534,8 +2534,9 @@ export class LayoutService implements OnDestroy {
    * Supports kind 20 (photo), kind 21 (video), kind 22 (short video)
    * with optional kind 1 note creation
    */
-  openMediaCreatorDialog(): void {
-    const dialogRef = this.customDialog.open<MediaCreatorDialogComponent, MediaCreatorResult>(
+  async openMediaCreatorDialog(): Promise<void> {
+    const { MediaCreatorDialogComponent } = await import('../pages/media/media-creator-dialog/media-creator-dialog.component');
+    const dialogRef = this.customDialog.open<InstanceType<typeof MediaCreatorDialogComponent>, MediaCreatorResult>(
       MediaCreatorDialogComponent,
       {
         title: $localize`:@@media.creator.dialog.title:Post Media`,

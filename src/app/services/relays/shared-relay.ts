@@ -1,5 +1,6 @@
 import { inject, Injector, Service } from '@angular/core';
 import { Event } from 'nostr-tools';
+import { getRelayEvent } from './get-relay-event';
 import { LoggerService } from '../logger.service';
 import { DiscoveryRelayService } from './discovery-relay';
 import { RelaysService } from './relays';
@@ -125,9 +126,7 @@ export class SharedRelayService {
         this.relaysService.updateRelayConnection(url, true);
       });
 
-      const event = (await this.#pool.get(filteredUrls, filter, {
-        maxWait: timeout,
-      })) as unknown as T;
+      const event = (await getRelayEvent(this.#pool, filteredUrls, filter, timeout)) as unknown as T;
 
       if (event) {
         this.logger.debug(`Received event from query`, event);

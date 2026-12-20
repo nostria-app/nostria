@@ -54,8 +54,7 @@
       "updateMode": "prefetch",
       "resources": {
         "files": [
-          "/chunk*.js",
-          "/**/*.wasm"
+          "/chunk*.js"
         ]
       }
     },
@@ -65,6 +64,9 @@
       "updateMode": "prefetch",
       "resources": {
         "files": [
+          "/worker-*.js",
+          "/assets/onnxruntime/*.mjs",
+          "/**/*.wasm",
           "/**/*.(svg|cur|jpg|jpeg|png|apng|webp|avif|gif|otf|ttf|woff|woff2)"
         ]
       }

@@ -1,6 +1,7 @@
 import { DOCUMENT, isPlatformBrowser } from '@angular/common';
 import { inject, PLATFORM_ID, Service } from '@angular/core';
 import { isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { isNip29InviteUrl } from '../utils/nip29-invite-url';
 import { PlatformService } from './platform.service';
 
@@ -31,6 +32,20 @@ export class ExternalLinkService {
     }) as Window['open'];
 
     this.document.addEventListener('click', this.handleDocumentClick, true);
+    if (this.platform.isWindows()) {
+      // WebView2 leaves the clicked cross-origin iframe (or our link) focused.
+      // Remember that element so closing the window never restarts a different note.
+      let source: Element | null = null;
+      void listen<boolean>('youtube-sign-in-window', ({ payload: opened }) => {
+        if (opened) {
+          const active = this.document.activeElement;
+          source = active?.matches('a.youtube-sign-in, iframe[appYouTubeEmbed]') ? active : null;
+        } else {
+          if (source?.isConnected) source.dispatchEvent(new Event('youtubeSignInClosed'));
+          source = null;
+        }
+      }, { target: 'main' }).catch(() => console.warn('YouTube sign-in retry unavailable'));
+    }
   }
 
   private readonly handleDocumentClick = (event: Event): void => {
@@ -55,6 +70,15 @@ export class ExternalLinkService {
 
     const href = anchor.getAttribute('href');
     if (!href || isNip29InviteUrl(href, window.location.href) || !this.shouldOpenExternally(href)) {
+      return;
+    }
+
+    // Let the native popup handler open YouTube using the app's WebView2 profile.
+    // Modified clicks retain the external browser option.
+    if (this.platform.isWindows() && !event.ctrlKey && !event.shiftKey &&
+        anchor.matches('a.youtube-sign-in[target="_blank"]') &&
+        anchor.origin === 'https://www.youtube.com' && anchor.pathname === '/signin') {
+      anchor.focus({ preventScroll: true });
       return;
     }
 

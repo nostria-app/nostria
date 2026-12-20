@@ -5,6 +5,8 @@
   border: 1px solid var(--mat-sys-outline-variant);
   border-radius: 8px;
   box-shadow: var(--mat-sys-level4); // Enhanced shadow for floating effect
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   max-width: 360px;
   min-width: 280px;
@@ -41,6 +43,7 @@
 }
 
 .mention-autocomplete-list {
+  min-height: 0;
   max-height: 240px;
   overflow-y: auto;
   overflow-x: hidden;

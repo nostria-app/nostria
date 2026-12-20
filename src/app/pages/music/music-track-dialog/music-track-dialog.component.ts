@@ -15,7 +15,7 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { FormBuilder, FormGroup, Validators, ReactiveFormsModule, AbstractControl, ValidationErrors } from '@angular/forms';
 import { Event, nip19 } from 'nostr-tools';
-import { parseBlob, selectCover, type IAudioMetadata } from 'music-metadata';
+import type { IAudioMetadata } from 'music-metadata';
 import { MediaService } from '../../../services/media.service';
 import { AccountStateService } from '../../../services/account-state.service';
 import { NostrService } from '../../../services/nostr.service';
@@ -763,12 +763,12 @@ export class MusicTrackDialogComponent {
   private describeTrackMetadataSource(metadata: IAudioMetadata): string | null {
     const details: string[] = [];
 
-    if (metadata.common.track?.no != null) {
-      details.push(`common.track.no=${metadata.common.track.no}`);
+    if (metadata.common.trackNumber != null) {
+      details.push(`common.trackNumber=${metadata.common.trackNumber}`);
     }
 
-    if (metadata.common.track?.of != null) {
-      details.push(`common.track.of=${metadata.common.track.of}`);
+    if (metadata.common.trackTotal != null) {
+      details.push(`common.trackTotal=${metadata.common.trackTotal}`);
     }
 
     const nativeTrackTags = Object.entries(metadata.native).flatMap(([container, tags]) =>
@@ -803,7 +803,7 @@ export class MusicTrackDialogComponent {
   }
 
   private normalizeMetadataReleaseDate(metadata: IAudioMetadata): string | null {
-    const rawDate = metadata.common.releasedate || metadata.common.date || metadata.common.originaldate;
+    const rawDate = metadata.common.releaseDate || metadata.common.date || metadata.common.originalDate;
     if (rawDate) {
       const trimmed = rawDate.trim();
       const isoDate = trimmed.replace(/\//g, '-').split('T')[0];
@@ -862,7 +862,7 @@ export class MusicTrackDialogComponent {
       return lyricLanguage;
     }
 
-    const commentLanguage = metadata.common.comment
+    const commentLanguage = metadata.common.comments
       ?.map(entry => entry.language?.trim() || '')
       .find(language => language.length > 0);
     if (commentLanguage) {
@@ -881,15 +881,15 @@ export class MusicTrackDialogComponent {
       }
     };
 
-    pushList('Composer', metadata.common.composer);
-    pushList('Lyricist', metadata.common.lyricist);
-    pushList('Writer', metadata.common.writer);
-    pushList('Producer', metadata.common.producer);
-    pushList('Engineer', metadata.common.engineer);
-    pushList('Mixer', metadata.common.mixer);
-    pushList('Arranger', metadata.common.arranger);
-    pushList('Publisher', metadata.common.publisher);
-    pushList('Label', metadata.common.label);
+    pushList('Composer', metadata.common.composers);
+    pushList('Lyricist', metadata.common.lyricists);
+    pushList('Writer', metadata.common.writers);
+    pushList('Producer', metadata.common.producers);
+    pushList('Engineer', metadata.common.engineers);
+    pushList('Mixer', metadata.common.mixers);
+    pushList('Arranger', metadata.common.arrangers);
+    pushList('Publisher', metadata.common.publishers);
+    pushList('Label', metadata.common.labels);
 
     const copyright = metadata.common.copyright?.trim();
     if (copyright) {
@@ -901,7 +901,7 @@ export class MusicTrackDialogComponent {
       lines.push(`Website: ${website}`);
     }
 
-    const comments = metadata.common.comment
+    const comments = metadata.common.comments
       ?.map(entry => entry.text?.trim() || '')
       .filter(text => text.length > 0) || [];
     if (comments.length > 0) {
@@ -945,6 +945,7 @@ export class MusicTrackDialogComponent {
     const { forceUpdate, fallbackTitle } = options;
 
     try {
+      const { parseBlob, selectCover } = await import('music-metadata');
       const metadata = await parseBlob(blob);
       this.updateParsedMetadataDebug(metadata);
 
@@ -990,14 +991,14 @@ export class MusicTrackDialogComponent {
 
       // Auto-fill track number (update if forceUpdate or empty)
       const currentTrackNumber = this.trackForm.get('trackNumber')?.value;
-      if ((forceUpdate || !currentTrackNumber) && metadata.common.track?.no) {
-        this.trackForm.patchValue({ trackNumber: metadata.common.track.no.toString() });
+      if ((forceUpdate || !currentTrackNumber) && metadata.common.trackNumber) {
+        this.trackForm.patchValue({ trackNumber: metadata.common.trackNumber.toString() });
       }
 
       // Auto-fill genre (update if forceUpdate or empty)
       const currentGenres = this.genres();
-      if ((forceUpdate || currentGenres.length === 0) && metadata.common.genre && metadata.common.genre.length > 0) {
-        this.genres.set(metadata.common.genre);
+      if ((forceUpdate || currentGenres.length === 0) && metadata.common.genres && metadata.common.genres.length > 0) {
+        this.genres.set(metadata.common.genres);
       }
 
       const currentLanguage = this.trackForm.get('language')?.value;

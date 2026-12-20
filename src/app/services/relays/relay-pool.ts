@@ -1,5 +1,6 @@
 import { inject, Injector, Service } from '@angular/core';
 import { Event, Filter } from 'nostr-tools';
+import { getRelayEvent } from './get-relay-event';
 import { RelaysService, RelayStats } from './relays';
 import { mergeRelayCountResponses, RelayCountResponse } from './relay-count';
 import { SubscriptionManagerService } from './subscription-manager';
@@ -73,8 +74,7 @@ export class RelayPoolService {
     reject: (reason?: unknown) => void;
   }[] = [];
 
-  private getEffectivePriority(priority: RelayRequestPriority, enqueuedAt: number): number {
-    const waitedMs = Date.now() - enqueuedAt;
+  private getEffectivePriority(priority: RelayRequestPriority, waitedMs: number): number {
     const agingBoost = Math.min(2, Math.floor(waitedMs / 1500));
     return Math.max(0, priority - agingBoost);
   }
@@ -135,25 +135,19 @@ export class RelayPoolService {
 
   private processRequestQueue(): void {
     while (this.activeRequestCount < this.maxConcurrentRequests && this.requestQueue.length > 0) {
-      const runnableEntries = this.requestQueue
-        .map((entry, index) => ({ entry, index }))
-        .filter(({ entry }) => this.canStartRequest(entry.relayUrls));
-
-      if (runnableEntries.length === 0) {
-        return;
+      // The queue is already FIFO. Keep the earliest tie and stop at the best priority.
+      const now = Date.now();
+      let nextIndex = -1;
+      let bestPriority = Infinity;
+      for (let index = 0; index < this.requestQueue.length; index++) {
+        const candidate = this.requestQueue[index];
+        const priority = this.getEffectivePriority(candidate.priority, now - candidate.enqueuedAt);
+        if (priority >= bestPriority || !this.canStartRequest(candidate.relayUrls)) continue;
+        nextIndex = index;
+        bestPriority = priority;
+        if (priority === 0) break;
       }
 
-      runnableEntries.sort((a, b) => {
-        const priorityDelta = this.getEffectivePriority(a.entry.priority, a.entry.enqueuedAt)
-          - this.getEffectivePriority(b.entry.priority, b.entry.enqueuedAt);
-        if (priorityDelta !== 0) {
-          return priorityDelta;
-        }
-
-        return a.entry.enqueuedAt - b.entry.enqueuedAt;
-      });
-
-      const nextIndex = runnableEntries[0].index;
       if (nextIndex === -1) {
         return;
       }
@@ -325,12 +319,13 @@ export class RelayPoolService {
       });
 
       try {
-        let event = await this.#pool.get(filteredUrls, filter, {
+        const params = {
           maxWait: timeoutMs,
-          ...(options.auth
-            ? { onauth: this.relayAuth.getAuthCallback({ force: true }) }
-            : {}),
-        });
+          ...(options.auth ? { onauth: this.relayAuth.getAuthCallback({ force: true }) } : {}),
+        };
+        let event = options.auth
+          ? await this.#pool.get(filteredUrls, filter, params)
+          : await getRelayEvent(this.#pool, filteredUrls, filter, timeoutMs);
 
         // Filter event through centralized processor (expiration, deletion, muting)
         if (event && !this.eventProcessor.shouldAcceptEvent(event)) {

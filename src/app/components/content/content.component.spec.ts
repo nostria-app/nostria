@@ -38,9 +38,9 @@ describe('ContentComponent', () => {
     } as unknown as MockedObject<LayoutService>;
 
     mockOpenGraphService = {
-      getMultipleOpenGraphData: vi.fn().mockName('OpenGraphService.getMultipleOpenGraphData')
+      getOpenGraphData: vi.fn().mockName('OpenGraphService.getOpenGraphData')
     } as unknown as MockedObject<OpenGraphService>;
-    mockOpenGraphService.getMultipleOpenGraphData.mockResolvedValue([]);
+    mockOpenGraphService.getOpenGraphData.mockImplementation(async url => ({ url, loading: false, error: false }));
 
     mockSettingsService = {
       settings: signal({ socialSharingPreview: false }),
@@ -212,25 +212,6 @@ describe('ContentComponent', () => {
 
     const displayed = component.displayContentTokens();
     expect(displayed.map(token => token.type)).toEqual(['text', 'linebreak', 'linebreak', 'text']);
-  });
-
-  it('should use prominent social preview images when three or fewer previews are shown', () => {
-    component.socialPreviews.set([
-      { url: 'https://example.com/1', loading: false, error: false },
-      { url: 'https://example.com/2', loading: false, error: false },
-      { url: 'https://example.com/3', loading: false, error: false },
-    ]);
-
-    expect(component.useProminentSocialPreviewImages()).toBe(true);
-
-    component.socialPreviews.set([
-      { url: 'https://example.com/1', loading: false, error: false },
-      { url: 'https://example.com/2', loading: false, error: false },
-      { url: 'https://example.com/3', loading: false, error: false },
-      { url: 'https://example.com/4', loading: false, error: false },
-    ]);
-
-    expect(component.useProminentSocialPreviewImages()).toBe(false);
   });
 
   it('should compute proxyWebUrl as null when no event', () => {

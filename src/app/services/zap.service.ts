@@ -1,6 +1,5 @@
 import { inject, signal, Service } from '@angular/core';
 import { Event, UnsignedEvent, nip19, nip57 } from 'nostr-tools';
-import { NWCClient } from '@getalby/sdk/nwc';
 import { NostrService } from './nostr.service';
 import { AccountStateService } from './account-state.service';
 import { RelaysService } from './relays/relays';
@@ -605,6 +604,7 @@ export class ZapService {
     this.logger.debug(`Using wallet: ${walletName}`);
 
     // Always close the NWC client after use to release relay connections.
+    const { NWCClient } = await import('@getalby/sdk/nwc');
     const nwcClient = new NWCClient({ nostrWalletConnectUrl: connectionString });
     try {
       this.logger.debug('Created Alby NWC client, making payment...');

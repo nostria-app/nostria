@@ -7,10 +7,10 @@ import { MatMenuModule } from '@angular/material/menu';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { PanelActionsService } from '../../../services/panel-actions.service';
 import { RightPanelService } from '../../../services/right-panel.service';
-import { BRAINSTORM_TRUST_RELAY, TrustProviderService, KNOWN_PROVIDERS, KnownProvider } from '../../../services/trust-provider.service';
+import { BRAINSTORM_TRUST_RELAY, LEGACY_BRAINSTORM_RELAYS, TrustProviderService, KNOWN_PROVIDERS, KnownProvider } from '../../../services/trust-provider.service';
 import { AccountStateService } from '../../../services/account-state.service';
 import { TrustService } from '../../../services/trust.service';
-import { BrainstormRequestInstance, BrainstormSetup, BrainstormWotApiService } from '../../../services/brainstorm-wot-api.service';
+import { BrainstormRequestInstance, BrainstormWotApiService } from '../../../services/brainstorm-wot-api.service';
 import type { Event as NostrEvent } from 'nostr-tools';
 
 interface TrustProviderTagViewModel {
@@ -48,9 +48,6 @@ interface CountValueGroupViewModel {
   host: { class: 'panel-with-sticky-header' },
 })
 export class TrustSettingsComponent implements OnInit, OnDestroy {
-  private readonly legacyBrainstormRelays = new Set([
-    'wss://nip85.brainstorm.world',
-  ]);
   private readonly brainstormStatusPollIntervalMs = 15000;
   private brainstormStatusPollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -173,7 +170,7 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
 
     return this.trustProviderService
       .allProviders()
-      .some(provider => this.legacyBrainstormRelays.has(provider.relayUrl));
+      .some(provider => LEGACY_BRAINSTORM_RELAYS.has(provider.relayUrl));
   });
 
   ngOnInit(): void {
@@ -196,7 +193,7 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
 
   /** Open Brainstorm activation page */
   openBrainstorm(): void {
-    window.open('https://brainstorm.nosfabrica.com/', '_blank', 'noopener,noreferrer');
+    window.open('https://brainstorm.world/', '_blank', 'noopener,noreferrer');
   }
 
   isBrainstormActivated(): boolean {
@@ -223,14 +220,7 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
     this.brainstormMessage.set(null);
 
     try {
-      const setup = await this.loadBrainstormSetup(pubkey);
-      this.trustProviderService.clearConfiguredProviders();
-      this.addBrainstormProviders(setup.configTags);
-
-      const publishResult = await this.trustProviderService.publishProviders();
-      if (!publishResult.success) {
-        throw new Error(publishResult.error || 'Failed to publish provider config');
-      }
+      await this.configureBrainstorm(pubkey);
 
       let processingResult: BrainstormRequestInstance | null = null;
 
@@ -350,31 +340,7 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
     this.brainstormMessage.set(null);
 
     try {
-      const setup = await this.loadBrainstormSetup(pubkey);
-      const configTags = setup.configTags;
-      const brainstormProvider = KNOWN_PROVIDERS.find(provider => provider.name === 'Brainstorm');
-      if (brainstormProvider) {
-        this.trustProviderService.removeKnownProvider(brainstormProvider);
-      }
-
-      if (configTags.length === 0) {
-        throw new Error('Brainstorm setup did not return any trust provider tags');
-      }
-
-      const relaysFromConfig = new Set(configTags.map(tag => tag[2]));
-      const existingProviders = [...this.trustProviderService.allProviders()];
-      for (const provider of existingProviders) {
-        if (relaysFromConfig.has(provider.relayUrl)) {
-          this.trustProviderService.removeProvider(provider.kindTag, provider.pubkey);
-        }
-      }
-
-      this.addBrainstormProviders(configTags);
-
-      const publishResult = await this.trustProviderService.publishProviders();
-      if (!publishResult.success) {
-        throw new Error(publishResult.error || 'Failed to publish provider config');
-      }
+      await this.configureBrainstorm(pubkey);
 
       this.brainstormMessage.set($localize`:@@settings.trust.brainstorm.configFromApi:Brainstorm provider tags configured from API.`);
     } catch (error) {
@@ -384,32 +350,25 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
     }
   }
 
-  private async loadBrainstormSetup(pubkey: string): Promise<BrainstormSetup> {
+  private async configureBrainstorm(pubkey: string): Promise<void> {
     await this.brainstormApi.authenticate(pubkey);
 
     const setup = await this.brainstormApi.getSetup(pubkey);
-    if (setup.configTags.length === 0 || !setup.publisherPubkey) {
+    if (this.accountState.pubkey() !== pubkey || !setup.publisherPubkey || !setup.configTags.length) {
       throw new Error('Brainstorm setup is not available for this account yet');
     }
 
-    return setup;
+    this.trustProviderService.setBrainstormProviders(
+      setup.configTags.map(([kindTag, pubkey, relayUrl]) => ({ kindTag, pubkey, relayUrl })),
+    );
+    const result = await this.trustProviderService.publishProviders();
+    if (!result.success) {
+      throw new Error(result.error || 'Failed to publish provider config');
+    }
   }
 
   private getBrainstormProvider(): KnownProvider | undefined {
     return KNOWN_PROVIDERS.find(provider => provider.name === 'Brainstorm');
-  }
-
-  private addBrainstormProviders(configTags: BrainstormSetup['configTags']): void {
-    for (const tag of configTags) {
-      this.trustProviderService.addProvider(
-        {
-          kindTag: tag[0],
-          pubkey: tag[1],
-          relayUrl: tag[2],
-        },
-        false,
-      );
-    }
   }
 
   formatIsoDate(dateValue: string | null): string {

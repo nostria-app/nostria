@@ -16,7 +16,6 @@ import { AiService } from '../../../services/ai.service';
 import { CustomDialogService } from '../../../services/custom-dialog.service';
 import { LayoutService } from '../../../services/layout.service';
 import { LocalSettingsService } from '../../../services/local-settings.service';
-import { SupportNostriaComponent } from '../../../components/support-nostria/support-nostria.component';
 import {
   FeaturedFeedCardDismissAction,
   FeaturedFeedCardDismissDialogComponent,
@@ -87,10 +86,11 @@ export class FeaturedFeedCardComponent {
     }
   }
 
-  openPrimary(): void {
+  async openPrimary(): Promise<void> {
     const card = this.card();
     if (card.id === 'support-nostria') {
       this.featuredFeedCards.markClick(card.id);
+      const { SupportNostriaComponent } = await import('../../../components/support-nostria/support-nostria.component');
       this.customDialog.open(SupportNostriaComponent, {
         title: 'Support Nostria Development',
         width: 'min(560px, calc(100vw - 24px))',

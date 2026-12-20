@@ -118,9 +118,12 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             #[cfg(desktop)]
-            tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
-                .on_new_window(youtube::handle_popup)
-                .build()?;
+            {
+                let handle = app.handle().clone();
+                tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                    .on_new_window(move |url, features| youtube::handle_popup(&handle, url, features))
+                    .build()?;
+            }
 
             #[cfg(any(windows, target_os = "linux"))]
             {

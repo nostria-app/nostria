@@ -11,20 +11,12 @@ import {
 import { MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { frontalCamera, QRCanvas, frameLoop } from 'qr/dom.js';
+import { rearCamera, QRCamera, QRCanvas, frameLoop } from 'qr/dom.js';
 import { nip19 } from 'nostr-tools';
 import { UtilitiesService } from '../../services/utilities.service';
 import { LoggerService } from '../../services/logger.service';
 import { MaterialCustomDialogComponent } from '../material-custom-dialog/material-custom-dialog.component';
 import { looksLikeInviteLink, normalizeInviteLinkCandidate } from '../../services/concord/concord-invite';
-
-// Define interface for QR camera to avoid 'any' type
-interface QRCamera {
-  readFrame(canvas: QRCanvas, fullSize?: boolean): string | undefined;
-  stop(): void;
-  listDevices(): Promise<{ deviceId: string; label: string }[]>;
-  setDevice(deviceId: string): Promise<void>;
-}
 
 @Component({
   selector: 'app-qrcode-scan-dialog',
@@ -50,6 +42,7 @@ export class
   isScanning = signal<boolean>(false);
   errorMessage = signal<string>('');
 
+  private destroyed = false;
   private camera: QRCamera | null = null;
   private qrCanvas: QRCanvas | null = null;
   private frameLoopCancel: (() => void) | null = null;
@@ -58,7 +51,7 @@ export class
     // Add a small delay to ensure the dialog is fully rendered
     setTimeout(async () => {
       try {
-        await this.initializeCamera();
+        if (!this.destroyed) await this.initializeCamera();
       } catch (error) {
         this.logger.error('Failed to initialize camera:', error);
 
@@ -96,6 +89,7 @@ export class
   }
 
   ngOnDestroy() {
+    this.destroyed = true;
     this.stopScanning();
   }
 
@@ -136,19 +130,21 @@ export class
         }
       );
 
-      // Initialize camera with retry logic
-      this.camera = await this.initializeCameraWithRetry(video);
-
-      // Get available cameras
-      const devices = await this.camera!.listDevices();
-      this.availableCameras.set(devices);
-
-      if (devices.length > 0) {
-        this.currentDevice.set(devices[0]);
-        await this.camera!.setDevice(devices[0].deviceId);
+      const camera = await this.initializeCameraWithRetry(video);
+      if (this.destroyed) {
+        camera.stop();
+        return;
       }
+      this.camera = camera;
+      const devices = await camera.listDevices();
+      if (this.camera !== camera) return;
 
-      // Start scanning
+      this.availableCameras.set(devices);
+      const stream = video.srcObject;
+      const activeId = stream instanceof MediaStream ? stream.getVideoTracks()[0]?.getSettings().deviceId : undefined;
+      const index = Math.max(0, devices.findIndex(device => device.deviceId === activeId));
+      this.currentCameraIndex.set(index);
+      this.currentDevice.set(devices[index] ?? null);
       this.startScanning();
     } catch (error) {
       this.logger.error('Error in initializeCamera:', error);
@@ -166,8 +162,8 @@ export class
           await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
         }
 
-        const camera = await frontalCamera(video);
-        return camera;
+        if (this.destroyed) break;
+        return await rearCamera(video);
       } catch (error) {
         lastError = error as Error;
 
@@ -196,32 +192,26 @@ export class
     this.isScanning.set(true);
     this.logger.info('QR scanning started');
 
-    this.frameLoopCancel = frameLoop(() => {
-      if (!this.camera || !this.qrCanvas) {
-        return;
-      }
+    const video = this.videoElement.nativeElement;
+    const camera = this.camera;
+    const canvas = this.qrCanvas;
+    let reading = false;
+    this.frameLoopCancel = frameLoop(async () => {
+      if (reading || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
 
+      reading = true;
       try {
-        const video = this.videoElement.nativeElement;
+        const result = await camera.readFrame(canvas, true);
+        if (this.camera !== camera) return;
 
-        // Only attempt to scan if video is ready and has dimensions
-        if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-          // Try both full size and element size frame reading
-          let result = this.camera.readFrame(this.qrCanvas, true);
-
-          if (!result) {
-            result = this.camera.readFrame(this.qrCanvas, false);
-          }
-
-          if (result) {
-            this.logger.info('QR code detected:', result);
-            this.onScanSuccess(result);
-          }
-        }
+        const text = Array.isArray(result) ? result.find(value => typeof value === 'string') : result;
+        if (text) this.onScanSuccess(text);
       } catch (error) {
         this.logger.error('Frame scanning error:', error);
+      } finally {
+        reading = false;
       }
-    });
+    }, video);
   }
 
   private stopScanning() {
@@ -239,12 +229,8 @@ export class
   }
 
   private onScanSuccess(result: string) {
-    this.logger.info('QR code scanned:', result);
-
     // Process the scanned result to handle different Nostr entity formats
     const processedResult = this.processScannedResult(result);
-
-    this.logger.info('Processed QR result:', processedResult);
 
     this.stopScanning();
     this.dialogRef.close(processedResult);
@@ -259,7 +245,6 @@ export class
     }
 
     const trimmedResult = rawResult.trim();
-    this.logger.debug('Processing scanned result:', trimmedResult);
 
     const inviteLink = normalizeInviteLinkCandidate(trimmedResult);
     if (looksLikeInviteLink(inviteLink)) {
@@ -272,13 +257,11 @@ export class
     // 1. Handle "nostr:" prefixed URIs (standard format)
     if (trimmedResult.startsWith('nostr:')) {
       const entity = trimmedResult.substring(6); // Remove "nostr:" prefix
-      this.logger.debug('Found nostr: prefixed entity:', entity);
       return this.normalizeNostrEntity(entity);
     }
 
     // 2. Handle direct Nostr entities (npub, nprofile, note, nevent, naddr, etc.)
     if (this.isNostrEntity(trimmedResult)) {
-      this.logger.debug('Found direct nostr entity:', trimmedResult);
       return this.normalizeNostrEntity(trimmedResult);
     }
 
@@ -287,7 +270,6 @@ export class
       trimmedResult.startsWith('nostr+walletconnect://') ||
       trimmedResult.startsWith('web+nostr+walletconnect://') ||
       trimmedResult.startsWith('nostr+')) {
-      this.logger.debug('Found special protocol:', trimmedResult);
       return trimmedResult;
     }
 
@@ -325,28 +307,22 @@ export class
       if (entity.startsWith('npub') || entity.startsWith('nprofile')) {
         const decoded = nip19.decode(entity);
         if (decoded.type === 'npub' || decoded.type === 'nprofile') {
-          this.logger.debug('Valid Nostr entity confirmed:', entity);
           return entity;
         }
       } else if (entity.startsWith('note') || entity.startsWith('nevent')) {
         const decoded = nip19.decode(entity);
         if (decoded.type === 'note' || decoded.type === 'nevent') {
-          this.logger.debug('Valid Nostr entity confirmed:', entity);
           return entity;
         }
       } else if (entity.startsWith('naddr')) {
         const decoded = nip19.decode(entity);
         if (decoded.type === 'naddr') {
-          this.logger.debug('Valid Nostr entity confirmed:', entity);
           return entity;
         }
       }
 
-      // If we reach here, the entity might be malformed
-      this.logger.warn('Potentially malformed Nostr entity:', entity);
-      return entity; // Return as-is, let the consuming code handle it
-    } catch (error) {
-      this.logger.warn('Error validating Nostr entity:', entity, error);
+      return entity;
+    } catch {
       return entity; // Return as-is if validation fails
     }
   }
@@ -372,58 +348,21 @@ export class
     this.errorMessage.set('');
 
     try {
-      // Stop current camera if it exists
-      if (this.camera) {
-        this.camera.stop();
-        this.camera = null;
+      this.stopScanning();
+      if (!deviceId) {
+        await this.initializeCamera();
+        return;
       }
 
-      const video = this.videoElement.nativeElement;
+      const camera = new QRCamera(this.videoElement.nativeElement);
+      this.camera = camera;
+      await camera.setDevice(deviceId);
+      if (this.camera !== camera) return;
 
-      if (deviceId) {
-        // Try specific camera
-        this.logger.debug('Trying specific camera:', deviceId);
-
-        // Create camera with specific device
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { deviceId: { exact: deviceId } },
-        });
-
-        video.srcObject = stream;
-        await video.play();
-
-        // Initialize with the existing stream
-        this.camera = {
-          readFrame: (canvas: QRCanvas, fullSize?: boolean) => {
-            const size = fullSize ?
-              { height: video.videoHeight, width: video.videoWidth } :
-              { height: video.clientHeight, width: video.clientWidth };
-            return canvas.drawImage(video, size.height, size.width);
-          },
-          stop: () => {
-            stream.getTracks().forEach(track => track.stop());
-            video.srcObject = null;
-          },
-          listDevices: () => this.listAvailableCameras(),
-          setDevice: (newDeviceId: string) => this.tryDifferentCamera(newDeviceId),
-        };
-
-        // Update current device
-        const device = this.availableCameras().find(d => d.deviceId === deviceId);
-        if (device) {
-          this.currentDevice.set(device);
-          this.currentCameraIndex.set(this.availableCameras().indexOf(device));
-        }
-      } else {
-        // Try default camera initialization
-        this.camera = await frontalCamera(video);
-        const devices = await this.camera!.listDevices();
-        this.availableCameras.set(devices);
-
-        if (devices.length > 0) {
-          this.currentDevice.set(devices[0]);
-          this.currentCameraIndex.set(0);
-        }
+      const device = this.availableCameras().find(d => d.deviceId === deviceId);
+      if (device) {
+        this.currentDevice.set(device);
+        this.currentCameraIndex.set(this.availableCameras().indexOf(device));
       }
 
       // Initialize QR canvas if not already done

@@ -1,7 +1,6 @@
 import '@angular/compiler';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
-import { BrowserDynamicTestingModule, platformBrowserDynamicTesting } from '@angular/platform-browser-dynamic/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Event, EventTemplate } from 'nostr-tools';
 
@@ -15,8 +14,6 @@ describe('RelayAuthService', () => {
   let service: RelayAuthService;
   let autoRelayAuth: ReturnType<typeof signal<boolean>>;
   let signFn: AuthSignFunction;
-
-  TestBed.initTestEnvironment(BrowserDynamicTestingModule, platformBrowserDynamicTesting());
 
   beforeEach(async () => {
     TestBed.resetTestingModule();

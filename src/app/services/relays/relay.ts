@@ -1,6 +1,7 @@
 import { inject, signal, Signal, Injector, effect } from '@angular/core';
 import { LoggerService } from '../logger.service';
 import { Event, SimplePool, Filter } from 'nostr-tools';
+import { getRelayEvent } from './get-relay-event';
 import { RelaysService } from './relays';
 import { UtilitiesService } from '../utilities.service';
 import { SubscriptionManagerService } from './subscription-manager';
@@ -764,9 +765,7 @@ export abstract class RelayServiceBase {
 
       // Execute the query
       const queryStart = performance.now();
-      const event = (await this.#pool!.get(urls, filter, {
-        maxWait: timeout,
-      })) as T;
+      const event = (await getRelayEvent(this.#pool!, urls, filter, timeout)) as T;
       const queryDuration = performance.now() - queryStart;
 
       // Record relay query metrics

@@ -1,5 +1,5 @@
 import { DOCUMENT, isPlatformBrowser } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, PLATFORM_ID, effect, inject, input, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, PLATFORM_ID, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import DOMPurify from 'dompurify';
 import { OpenGraphData, OpenGraphService } from '../../services/opengraph.service';
@@ -29,6 +29,17 @@ export class SocialPreviewComponent {
 
   /** When true, renders a smaller preview with thumbnail + title + URL only (no description). */
   compact = input<boolean>(false);
+  readonly inStrip = input(false);
+  readonly failedImage = signal<string | undefined>(undefined);
+  readonly destination = computed(() => {
+    const url = this.url();
+    try {
+      const { hostname, pathname } = new URL(url);
+      return { host: hostname.replace(/^www\./i, ''), path: pathname === '/' ? '' : pathname };
+    } catch {
+      return { host: url, path: '' };
+    }
+  });
   prominentImage = input<boolean>(false);
   singleLinkLayout = input<boolean>(false);
 
@@ -47,14 +58,12 @@ export class SocialPreviewComponent {
       }
 
       const url = this.url();
-      const isXUrl = isXStatusUrl(url);
-
-      if (isXUrl) {
+      if (!this.inStrip() && isXStatusUrl(url)) {
         this.themeService.darkMode();
         this.openGraphService.clearCache(url);
       }
 
-      this.loadSocialPreview(url);
+      void this.loadSocialPreview(url);
     });
 
     effect(() => {
@@ -74,11 +83,8 @@ export class SocialPreviewComponent {
   }
 
   private setPreviewData(data: OpenGraphData): void {
-    this.safeEmbedHtml.set(this.buildSafeEmbedHtml(data.embedHtml));
-    this.preview.set({
-      ...data,
-      loading: false,
-    });
+    this.safeEmbedHtml.set(this.inStrip() ? null : this.buildSafeEmbedHtml(data.embedHtml));
+    this.preview.set(data);
   }
 
   async loadSocialPreview(url: string): Promise<void> {
@@ -88,17 +94,13 @@ export class SocialPreviewComponent {
       return;
     }
 
-    this.preview.update(prev => ({
-      ...prev,
-      url,
-      loading: true,
-      error: false,
-    }));
+    this.preview.set({ url, loading: true, error: false });
 
     try {
       const data = await this.openGraphService.getOpenGraphData(url);
-      this.setPreviewData(data);
+      if (this.url() === url && !this.previewData()) this.setPreviewData(data);
     } catch (error) {
+      if (this.url() !== url || this.previewData()) return;
       this.safeEmbedHtml.set(null);
       this.preview.update(prev => ({ ...prev, loading: false, error: true }));
       console.error('Failed to load preview:', error);

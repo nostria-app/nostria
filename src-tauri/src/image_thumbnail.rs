@@ -62,6 +62,11 @@ impl Drop for ActiveThumbnailJob {
 /// (or `http://thumbimg.localhost/...` on Windows/Android, produced by `convertFileSrc`).
 pub fn register(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     builder.register_asynchronous_uri_scheme_protocol("thumbimg", move |ctx, request, responder| {
+        #[cfg(windows)]
+        if ctx.webview_label() != "main" {
+            respond(responder, 403, "text/plain", b"forbidden".to_vec());
+            return;
+        }
         let app = ctx.app_handle().clone();
         let uri = request.uri().clone();
 
