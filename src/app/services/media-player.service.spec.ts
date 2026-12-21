@@ -23,6 +23,7 @@ describe('MediaPlayerService - Media Session API', () => {
     let service: MediaPlayerService;
     let mockMediaSession: any;
     let setActionHandlerSpy: Mock;
+    const getCachedImageUrl = vi.fn<OfflineMusicService['getCachedImageUrl']>();
 
     const addSharedStateProviders = () => TestBed.configureTestingModule({
         providers: [
@@ -60,10 +61,17 @@ describe('MediaPlayerService - Media Session API', () => {
                 MediaPlayerService,
                 { provide: ApplicationService, useValue: mockAppService },
                 { provide: LocalStorageService, useValue: { getItem: () => null, setItem: () => { }, removeItem: () => { } } },
-                { provide: LayoutService, useValue: {} },
+                {
+                    provide: LayoutService,
+                    useValue: {
+                        fullscreenMediaPlayer: signal(false),
+                        expandedMediaPlayer: signal(false),
+                        showMediaPlayer: signal(false),
+                    },
+                },
                 { provide: UtilitiesService, useValue: {} },
                 { provide: WakeLockService, useValue: {} },
-                { provide: OfflineMusicService, useValue: {} },
+                { provide: OfflineMusicService, useValue: { getCachedImageUrl } },
                 { provide: AccountStateService, useValue: { pubkey: () => null } },
                 { provide: AccountLocalStateService, useValue: {} },
                 { provide: UserStatusService, useValue: {} },
@@ -72,6 +80,7 @@ describe('MediaPlayerService - Media Session API', () => {
                     provide: NativeMediaSessionService,
                     useValue: {
                         isAndroidRuntime: () => false,
+                        clear: vi.fn(),
                         setActionHandler: vi.fn(),
                         setPlaybackStateHandler: vi.fn(),
                     },
@@ -86,6 +95,37 @@ describe('MediaPlayerService - Media Session API', () => {
 
     it('should be created', () => {
         expect(service).toBeTruthy();
+    });
+
+    it('clamps seeks and updates the timeline immediately without waiting for timeupdate', () => {
+        const audio = document.createElement('audio');
+        Object.defineProperty(audio, 'duration', { value: 90 });
+        service.audio = audio;
+        service.time = 75;
+        expect(service.currentTimeSig()).toBe(75);
+        service.forward(30);
+        expect(audio.currentTime).toBe(90);
+        service.time = Number.NaN;
+        expect(service.currentTimeSig()).toBe(90);
+        service.rewind(100);
+        expect(service.currentTimeSig()).toBe(0);
+        expect(audio.currentTime).toBe(0);
+    });
+
+    it('does not restart a track if the queue is cleared during an artwork lookup', async () => {
+        getCachedImageUrl.mockResolvedValueOnce('https://example.org/cover.jpg');
+        service.media.set([{
+            artwork: 'https://example.org/cover.jpg', source: 'https://example.org/a.mp3',
+            title: 'First', artist: 'Artist', type: 'Music',
+        }]);
+        service.index = 0;
+        const playing = service.start();
+        expect(getCachedImageUrl).toHaveBeenCalled();
+        service.clearQueue();
+        await playing;
+        expect(service.current()).toBeUndefined();
+        expect(service.audio).toBeUndefined();
+        expect(service.paused).toBe(true);
     });
 
     it('should allow previous on the first queued item and restart it', () => {

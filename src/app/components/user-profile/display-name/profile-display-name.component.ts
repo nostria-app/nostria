@@ -46,6 +46,7 @@ export class ProfileDisplayNameComponent implements AfterViewInit, OnDestroy {
   event = input<Event | undefined>(undefined);
   // Optional prefetched profile passed from parent to avoid duplicate fetches
   prefetchedProfile = input<unknown | null>(null);
+  readonly parentLoadsProfile = input(false);
   disableLink = input<boolean>(false);
   /**
    * If true, render a stable fallback label (truncated npub) while the profile is
@@ -59,10 +60,6 @@ export class ProfileDisplayNameComponent implements AfterViewInit, OnDestroy {
 
   // Flag to track if component is visible
   private isVisible = signal(false);
-
-  // Debounce control variables
-  private debouncedLoadTimer?: number;
-  private readonly DEBOUNCE_TIME = 100; // milliseconds - reduced for faster display
 
   /**
    * Normalized identifier - strips optional `nostr:` prefix.
@@ -150,9 +147,6 @@ export class ProfileDisplayNameComponent implements AfterViewInit, OnDestroy {
           if (cachedProfile) {
             this.profile.set(cachedProfile);
             this.isLoading.set(false);
-          } else if (this.isVisible()) {
-            // Load profile data when the component is visible
-            this.debouncedLoadProfileData(pubkey);
           }
         });
       }
@@ -170,18 +164,13 @@ export class ProfileDisplayNameComponent implements AfterViewInit, OnDestroy {
       }
     });
 
-    // Effect to trigger load when the component becomes visible and profile is not loaded
     effect(() => {
-      const isVisible = this.isVisible();
-      const profile = this.profile();
-      const isLoading = this.isLoading();
+      if (!this.isVisible()) return;
       const pubkey = this.normalizedPubkey();
-
-      if (isVisible && !profile && !isLoading && pubkey) {
-        untracked(() => {
-          this.debouncedLoadProfileData(pubkey);
-        });
-      }
+      if (!pubkey || this.prefetchedProfile()) return;
+      untracked(() => {
+        if (!this.profile() && !this.isLoading()) void this.loadProfileData(pubkey);
+      });
     });
 
     effect(() => {
@@ -201,46 +190,16 @@ export class ProfileDisplayNameComponent implements AfterViewInit, OnDestroy {
   }
 
   ngAfterViewInit(): void {
-    // Set up intersection observer to detect when component is visible
-    this.setupIntersectionObserver();
-  }
-
-  ngOnDestroy(): void {
-    // Clean up the observer and timers when component is destroyed
-    this.disconnectObserver();
-    this.clearDebounceTimer();
-  }
-
-
-
-  private setupIntersectionObserver(): void {
-    this.disconnectObserver(); // Ensure any existing observer is disconnected
-
-    // Use the shared IntersectionObserver service instead of creating per-component observer
-    // This ensures callbacks run inside NgZone for proper change detection,
-    // which is critical for components inside CDK virtual scroll viewports
+    if (this.parentLoadsProfile()) return;
     this.intersectionObserverService.observe(
       this.elementRef.nativeElement,
-      (isIntersecting) => {
-        // Update visibility state
-        this.isVisible.set(isIntersecting);
-
-        if (isIntersecting) {
-          // Using the debounced load function to prevent rapid loading during scroll
-          if (!this.profile() && !this.isLoading()) {
-            this.debouncedLoadProfileData(this.normalizedPubkey());
-          }
-        }
-      },
-      {
-        threshold: 0.01, // Trigger when at least 1% is visible
-        rootMargin: '200px', // Start loading 200px before entering viewport
-      }
+      visible => this.isVisible.set(visible),
+      { threshold: 0, rootMargin: '240px 0px 600px' }
     );
   }
 
-  private disconnectObserver(): void {
-    this.intersectionObserverService.unobserve(this.elementRef.nativeElement);
+  ngOnDestroy(): void {
+    if (!this.parentLoadsProfile()) this.intersectionObserverService.unobserve(this.elementRef.nativeElement);
   }
 
   /**
@@ -291,28 +250,6 @@ export class ProfileDisplayNameComponent implements AfterViewInit, OnDestroy {
     return this.truncatedNpubValue();
   });
 
-  /**
-   * Debounces the profile data loading to prevent excessive API calls during scrolling
-   */
-  private debouncedLoadProfileData(pubkeyValue: string): void {
-    // Clear any existing timer
-    this.clearDebounceTimer();
-
-    // Set a new timer
-    this.debouncedLoadTimer = window.setTimeout(() => {
-      // Only proceed if we're visible
-      if (this.isVisible()) {
-        this.loadProfileData(pubkeyValue);
-      }
-    }, this.DEBOUNCE_TIME);
-  }
-
-  private clearDebounceTimer(): void {
-    if (this.debouncedLoadTimer) {
-      window.clearTimeout(this.debouncedLoadTimer);
-      this.debouncedLoadTimer = undefined;
-    }
-  }
   private async loadProfileData(pubkeyToLoad: string): Promise<void> {
     // Don't reload if we already have data for THIS pubkey
     if (this.profile() && this.publicKey === pubkeyToLoad) {

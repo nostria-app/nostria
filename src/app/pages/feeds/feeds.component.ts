@@ -706,7 +706,7 @@ export class FeedsComponent implements OnDestroy {
   loadMoreRenderedEvents(columnId: string): void {
     this.renderedEventCounts.update(counts => {
       const currentCount = counts[columnId] || this.INITIAL_RENDER_COUNT;
-      const newCount = currentCount + this.RENDER_BATCH_SIZE;
+      const newCount = currentCount + (this.layoutService.isHandset() ? 2 : this.RENDER_BATCH_SIZE);
       return { ...counts, [columnId]: newCount };
     });
   }
@@ -1302,18 +1302,11 @@ export class FeedsComponent implements OnDestroy {
     const distanceFromBottom = this.getDistanceFromBottom(container);
     if (distanceFromBottom <= this.RENDER_AHEAD_PX) {
       this.loadMoreRenderedEvents(feedId);
+      this.scheduleFillCheck(feedId);
     }
   }
 
-  /**
-   * Schedule a fill pass after the scroll settles.
-   *
-   * During fast scrolls or scrollbar drags, the synchronous while-loop in
-   * fillRenderedEvents reads stale scrollHeight values (Angular hasn't re-rendered
-   * the new batches yet), so it may under-fill. This deferred pass runs after the
-   * browser has had a chance to lay out the newly-rendered events and gives an
-   * accurate distance-from-bottom reading.
-   */
+  // Recheck after mounting a batch, without allocating a new timer on every scroll.
   private scheduleFillCheck(feedId: string): void {
     if (this.fillDebounceTimeout) {
       clearTimeout(this.fillDebounceTimeout);
@@ -1474,8 +1467,9 @@ export class FeedsComponent implements OnDestroy {
     const activeFeed = this.currentScrollableFeed();
     if (activeFeed) {
       this.fillRenderedEvents(activeFeed.id, container);
-      if (this.hasMoreEventsToRender(activeFeed.id)) this.scheduleFillCheck(activeFeed.id);
-      void this.maybeAutoLoadMore(activeFeed.id, container);
+      if (!this.hasMoreEventsToRender(activeFeed.id)) {
+        void this.maybeAutoLoadMore(activeFeed.id, container);
+      }
     }
 
     this.lastScrollTop = scrollTop;

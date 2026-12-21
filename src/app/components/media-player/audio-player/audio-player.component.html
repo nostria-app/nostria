@@ -82,7 +82,9 @@
             }
           </div>
           <div class="media-artist clickable" (click)="goToArtist()" [class.has-link]="hasArtistLink()">
-            @if (isNpubArtist($safeNavigationMigration(media.current()?.artist))) {
+            @if (scrubPosition() !== null) {
+            {{ formatLabel(currentTime()) }} / {{ formatLabel(duration()) }}
+            } @else if (isNpubArtist($safeNavigationMigration(media.current()?.artist))) {
             <app-user-profile [pubkey]="getNpubPubkey(media.current()!.artist!)" view="compact" />
             } @else {
             {{ media.current()?.artist }}
@@ -93,60 +95,32 @@
 
       <div class="media-controls">
         <div class="control-buttons">
-          <!-- Desktop Controls -->
-          <div class="desktop-controls">
-            @if (isPodcast()) {
-            <button matTooltip="Skip back 10 seconds" (click)="media.rewind(10)" mat-icon-button>
-              <mat-icon>replay_10</mat-icon>
-            </button>
-            }
+          @if (isPodcast()) {
+          <button class="podcast-skip" matTooltip="Skip back 10 seconds" (click)="media.rewind(10)" mat-icon-button>
+            <mat-icon>replay_10</mat-icon>
+          </button>
+          }
 
-            <button matTooltip="Previous" [disabled]="!media.canPrevious()" (click)="media.previous()" mat-icon-button>
-              <mat-icon>skip_previous</mat-icon>
-            </button>
+          <button matTooltip="Previous" aria-label="Previous" i18n-aria-label="@@media.creator.alt.previous"
+            [disabled]="!media.canPrevious()" (click)="media.previous()" mat-icon-button>
+            <mat-icon>skip_previous</mat-icon>
+          </button>
+          <button mat-icon-button class="play-button" [matTooltip]="playbackLabel()" [attr.aria-label]="playbackLabel()"
+            (click)="media.paused ? media.resume() : media.pause()">
+            <mat-icon>{{ media.paused ? 'play_arrow' : 'pause' }}</mat-icon>
+          </button>
+          <button matTooltip="Next" aria-label="Next" i18n-aria-label="@@media.creator.alt.next"
+            [disabled]="!media.canNext()" (click)="media.next()" mat-icon-button>
+            <mat-icon>skip_next</mat-icon>
+          </button>
 
-            @if (media.paused) {
-            <button matTooltip="Play" (click)="media.resume()" mat-icon-button class="play-button" tabindex="-1">
-              <mat-icon>play_arrow</mat-icon>
-            </button>
-            } @else {
-            <button matTooltip="Pause" (click)="media.pause()" mat-icon-button class="play-button" tabindex="-1">
-              <mat-icon>pause</mat-icon>
-            </button>
-            }
+          @if (isPodcast()) {
+          <button class="podcast-skip" matTooltip="Skip forward 10 seconds" (click)="media.forward(10)" mat-icon-button>
+            <mat-icon>forward_10</mat-icon>
+          </button>
+          }
 
-            <button matTooltip="Next" [disabled]="!media.canNext()" (click)="media.next()" mat-icon-button>
-              <mat-icon>skip_next</mat-icon>
-            </button>
-
-            @if (isPodcast()) {
-            <button matTooltip="Skip forward 10 seconds" (click)="media.forward(10)" mat-icon-button>
-              <mat-icon>forward_10</mat-icon>
-            </button>
-            }
-          </div>
-
-          <!-- Mobile Controls -->
           <div class="mobile-controls">
-            <button class="mobile-prev-button" matTooltip="Previous" [disabled]="!media.canPrevious()"
-              (click)="media.previous()" mat-icon-button>
-              <mat-icon>skip_previous</mat-icon>
-            </button>
-
-            @if (media.paused) {
-            <button matTooltip="Play" (click)="media.resume()" mat-icon-button class="play-button" tabindex="-1">
-              <mat-icon>play_arrow</mat-icon>
-            </button>
-            } @else {
-            <button matTooltip="Pause" (click)="media.pause()" mat-icon-button class="play-button" tabindex="-1">
-              <mat-icon>pause</mat-icon>
-            </button>
-            }
-
-            <button matTooltip="Next" [disabled]="!media.canNext()" (click)="media.next()" mat-icon-button>
-              <mat-icon>skip_next</mat-icon>
-            </button>
-
             <button mat-icon-button class="expand-queue-button"
               [matTooltip]="isMusicTrack() ? (layout.expandedMediaPlayer() ? 'Collapse playlist' : 'Expand playlist') : 'Expand'"
               (click)="toggleExpanded()">
@@ -154,7 +128,8 @@
                 'open_in_full' }}</mat-icon>
             </button>
 
-            <button mat-icon-button [matMenuTriggerFor]="moreMenu" matTooltip="More options">
+            <button mat-icon-button [matMenuTriggerFor]="moreMenu" matTooltip="More options"
+            aria-label="More options" i18n-aria-label="@@common.more-options">
               <mat-icon>more_vert</mat-icon>
             </button>
 
@@ -218,16 +193,19 @@
         <div class="media-timeline">
           <span class="time-label">{{ formatLabel(currentTime()) }}</span>
           <div class="custom-slider">
-            <input type="range" [min]="0" [max]="duration() || 0" [value]="currentTime()" (input)="onTimeChange($event)"
-              class="slider-input" [style.background-size]="(currentTime() / (duration() || 1)) * 100 + '% 100%'"
-              aria-label="Seek slider" />
+            <input #seek type="range" min="0" [max]="duration()" [disabled]="!duration()" [value]="currentTime()"
+              (input)="scrubPosition.set(seek.valueAsNumber)" (change)="commitSeek(seek.valueAsNumber)"
+              (pointercancel)="scrubPosition.set(null)" (touchmove)="$event.stopPropagation()"
+              class="slider-input" [style.--seek-progress]="progress() + '%'" aria-label="Seek slider"
+              [attr.aria-valuetext]="formatLabel(currentTime()) + ' / ' + formatLabel(duration())" />
           </div>
           <span class="time-label">{{ formatLabel(duration()) }}</span>
         </div>
       </div>
 
       <div class="media-audio-controls">
-        <button mat-icon-button [matMenuTriggerFor]="desktopMenu" matTooltip="More options">
+        <button mat-icon-button [matMenuTriggerFor]="desktopMenu" matTooltip="More options"
+            aria-label="More options" i18n-aria-label="@@common.more-options">
           <mat-icon>more_vert</mat-icon>
         </button>
         <button mat-icon-button
@@ -285,15 +263,11 @@
           </mat-menu>
         </mat-menu>
 
-        <button matTooltip="Close" (click)="media.exit()" mat-icon-button>
+        <button matTooltip="Close" aria-label="Close" i18n-aria-label="@@common.close" (click)="media.exit()" mat-icon-button>
           <mat-icon>close</mat-icon>
         </button>
       </div>
 
-      <!-- Mobile Progress Bar -->
-      <div class="mobile-progress">
-        <div class="progress-bar" [style.width.%]="(currentTime() / (duration() || 1)) * 100"></div>
-      </div>
     </div>
   </div>
   } @else {

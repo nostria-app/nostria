@@ -31,8 +31,7 @@ import { AccountStateService } from '../../../services/account-state.service';
 import { RelayFeedsService } from '../../../services/relay-feeds.service';
 import { RepostService } from '../../../services/repost.service';
 import { EventProcessorService } from '../../../services/event-processor.service';
-
-const PAGE_SIZE = 10;
+import { FeedPage } from '../feed-page';
 
 @Component({
   selector: 'app-relay-column',
@@ -65,13 +64,16 @@ export class RelayColumnComponent implements OnDestroy {
   // Input for the relay URL (without wss://)
   relayDomain = input<string>('');
 
-  private loadMoreTriggerElement?: HTMLDivElement;
-
   @ViewChild('loadMoreTrigger')
   set loadMoreTrigger(element: ElementRef<HTMLDivElement> | undefined) {
     this.intersectionObserver?.disconnect();
-    this.loadMoreTriggerElement = element?.nativeElement;
-    this.observeLoadMoreTrigger();
+    const trigger = element?.nativeElement;
+    if (!trigger || typeof IntersectionObserver === 'undefined') return;
+
+    this.intersectionObserver = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) this.loadMore();
+    }, { root: trigger.closest('.columns-container'), rootMargin: '0px 0px 380px' });
+    this.intersectionObserver.observe(trigger);
   }
 
   // State
@@ -95,7 +97,7 @@ export class RelayColumnComponent implements OnDestroy {
 
   // Events from the relay
   private allEvents = signal<Event[]>([]);
-  private displayCount = signal(PAGE_SIZE);
+  private readonly page = new FeedPage();
 
   // Pool and subscription management
   private abortController?: AbortController;
@@ -127,9 +129,9 @@ export class RelayColumnComponent implements OnDestroy {
   });
 
   // Computed signals
-  displayedEvents = computed(() => this.filteredEvents().slice(0, this.displayCount()));
+  displayedEvents = computed(() => this.filteredEvents().slice(0, this.page.limit()));
   hasEvents = computed(() => this.displayedEvents().length > 0);
-  hasMore = computed(() => this.displayCount() < this.filteredEvents().length);
+  hasMore = computed(() => this.page.limit() < this.filteredEvents().length);
 
   // Parse potentially comma-separated relay domains
   relayDomains = computed(() => {
@@ -254,8 +256,6 @@ export class RelayColumnComponent implements OnDestroy {
         this.loadShowReposts(pubkey);
       }
     });
-
-    this.setupIntersectionObserver();
   }
 
   ngOnDestroy(): void {
@@ -382,28 +382,6 @@ export class RelayColumnComponent implements OnDestroy {
     return this.savedRelays().includes(domain);
   }
 
-  private setupIntersectionObserver(): void {
-    const options: IntersectionObserverInit = {
-      root: null,
-      rootMargin: '200px',
-      threshold: 0.01,
-    };
-
-    this.intersectionObserver = new IntersectionObserver(entries => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting && this.hasMore()) {
-          this.loadMore();
-        }
-      });
-    }, options);
-  }
-
-  private observeLoadMoreTrigger(): void {
-    if (this.intersectionObserver && this.loadMoreTriggerElement) {
-      this.intersectionObserver.observe(this.loadMoreTriggerElement);
-    }
-  }
-
   async fetchRelayInfo(): Promise<void> {
     const url = this.relayUrl();
     if (!url) return;
@@ -431,7 +409,7 @@ export class RelayColumnComponent implements OnDestroy {
     this.authRequired.set(false);
     this.authError.set(null);
     if (!this.isRefreshing()) {
-      this.displayCount.set(PAGE_SIZE);
+      this.page.reset();
       this.allEvents.set([]);
     }
 
@@ -441,6 +419,7 @@ export class RelayColumnComponent implements OnDestroy {
     const pool = new SimplePool({ enablePing: false, enableReconnect: false });
     const events = new Map<string, Event>();
     let frame: number | undefined;
+    let prefetched = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
 
     // A relay can deliver hundreds of events in one burst. Publish one ordered
@@ -449,6 +428,10 @@ export class RelayColumnComponent implements OnDestroy {
       frame = undefined;
       if (!signal.aborted) {
         this.allEvents.set([...events.values()].sort((a, b) => b.created_at - a.created_at));
+        if (!prefetched && this.hasEvents()) {
+          this.page.prefetchAuthors(this.displayedEvents());
+          prefetched = true;
+        }
       }
     };
     const finish = () => {
@@ -547,7 +530,7 @@ export class RelayColumnComponent implements OnDestroy {
 
   loadMore(): void {
     if (!this.hasMore()) return;
-    this.displayCount.update(count => count + PAGE_SIZE);
+    this.page.append();
   }
 
   refresh(): void {

@@ -35,12 +35,8 @@
           <mat-list cdkDropList cdkDropListLockAxis="y" (cdkDropListDropped)="drop($event)">
             @for (item of media.media(); track item; let i = $index) {
             <mat-list-item cdkDrag [cdkDragStartDelay]="200" (cdkDragStarted)="onDragStarted()"
-              [class.current-playing]="isCurrentPlaying(item, i)" [class.is-pressed]="pressedItemIndex === i"
-              [class.completed]="isPodcastCompleted(item)" (mousedown)="onMouseDown(i)" (mouseup)="onMouseUp()"
-              (mouseleave)="onMouseUp()" (mousemove)="onMouseMove($event, $event.currentTarget)" (click)="playItem(i)"
-              class="queue-item">
-
-              <div class="hover-highlight"></div>
+              [class.current-playing]="isCurrentPlaying(item, i)" [class.completed]="isPodcastCompleted(item)"
+              (click)="playItem(i)" class="queue-item">
 
               @if (hasArtwork(item)) {
               <img matListItemAvatar class="queue-artwork" [src]="utilities.sanitizeImageUrl(getArtwork(item))"
@@ -49,10 +45,7 @@
               <mat-icon matListItemAvatar class="queue-artwork-icon">music_note</mat-icon>
               }
               <span matListItemTitle class="title-line">
-                @if (isCurrentPlaying(item, i)) {
-                <mat-icon class="playing-icon">play_circle</mat-icon>
-                }
-                <span class="queue-index">{{ i + 1 }}.</span>
+                <span class="queue-index">{{ i + 1 }}</span>
                 @if (canOpenTrackDetails(item)) {
                 <button type="button" class="queue-link title-link" (click)="openTrackDetails(item, $event)">
                   {{ item.title }}
@@ -74,9 +67,20 @@
               <span matListItemLine class="listening-status">{{ getListeningStatus(item) }}</span>
               }
               <span matListItemMeta class="queue-actions">
-                @if (!isCurrentPlaying(item, i)) {
+                @if (isCurrentPlaying(item, i)) {
+                <button (click)="media.paused ? media.resume() : media.pause(); $event.stopPropagation()"
+                  mat-icon-button class="playing-control">
+                  @if (media.paused) {
+                  <mat-icon>play_arrow</mat-icon>
+                  <span class="cdk-visually-hidden" i18n="@@podcasts.action.play">Play</span>
+                  } @else {
+                  <mat-icon>pause</mat-icon>
+                  <span class="cdk-visually-hidden" i18n="@@podcasts.action.pause">Pause</span>
+                  }
+                </button>
+                } @else {
                 <button (click)="playItem(i); $event.stopPropagation()" mat-icon-button matTooltip="Play this item"
-                  color="primary">
+                  aria-label="Play" i18n-aria-label="@@podcasts.action.play">
                   <mat-icon>play_arrow</mat-icon>
                 </button>
                 }

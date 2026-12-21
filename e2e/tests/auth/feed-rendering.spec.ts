@@ -35,3 +35,29 @@ test.describe('Relay feed rendering @auth @network', () => {
     await saveConsoleLogs('feed-rendering');
   });
 });
+
+test.describe('Feed engagement @auth @network', () => {
+  test.use({ holdRepliesOpen: true });
+
+  test('shows the profile and likes while reply subscriptions are still open', async ({
+    authenticatedPage: page, relayEvents, waitForNostrReady: waitForAppReady, saveConsoleLogs,
+  }) => {
+    const author = generateSecretKey();
+    const now = Math.floor(Date.now() / 1000);
+    const note = finalizeEvent({ kind: 1, created_at: now, tags: [], content: 'New post' }, author);
+    relayEvents.push(note, finalizeEvent({
+      kind: 0, created_at: now, tags: [], content: JSON.stringify({ name: 'Iris' }),
+    }, author));
+    for (let i = 0; i < 3; i++) {
+      relayEvents.push(finalizeEvent({
+        kind: 7, created_at: now, tags: [['e', note.id], ['p', note.pubkey]], content: '+',
+      }, generateSecretKey()));
+    }
+    await page.goto('/f?r=relay.test');
+    await waitForAppReady();
+    const row = page.locator('app-relay-column app-event[data-feed-event-id]').first();
+    await expect(row).toContainText('Iris');
+    await expect(row.locator('.like-action .action-count')).toHaveText('3');
+    await saveConsoleLogs('feed-engagement');
+  });
+});

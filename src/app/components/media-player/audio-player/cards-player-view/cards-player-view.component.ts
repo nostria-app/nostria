@@ -60,7 +60,6 @@ export class CardsPlayerViewComponent implements AfterViewInit, OnDestroy {
   private circularContainer = viewChild<ElementRef<HTMLDivElement>>('circularContainer');
   private isCircularSeeking = signal(false);
   private lastAngle = 0;
-  private seekStartTime = 0;
   private touchStartX = 0;
   private touchStartY = 0;
   private circularGestureDecided = false;
@@ -147,7 +146,6 @@ export class CardsPlayerViewComponent implements AfterViewInit, OnDestroy {
       this.touchStartX = touch.clientX;
       this.touchStartY = touch.clientY;
       this.lastAngle = Math.atan2(dy, dx);
-      this.seekStartTime = this.media.audio?.currentTime ?? 0;
       this.circularGestureDecided = false;
     }
   }
@@ -217,10 +215,9 @@ export class CardsPlayerViewComponent implements AfterViewInit, OnDestroy {
     // Convert angle delta to time delta
     // Full circle = full duration, so angle/(2*PI) * duration
     const duration = this.duration();
-    if (duration && this.media.audio) {
+    if (duration) {
       const timeDelta = (angleDelta / (2 * Math.PI)) * duration;
-      const newTime = Math.max(0, Math.min(duration, this.media.audio.currentTime + timeDelta));
-      this.media.audio.currentTime = newTime;
+      this.media.time = this.currentTime() + timeDelta;
     }
 
     this.lastAngle = currentAngle;
@@ -250,8 +247,8 @@ export class CardsPlayerViewComponent implements AfterViewInit, OnDestroy {
 
     // Seek to position
     const duration = this.duration();
-    if (duration && this.media.audio) {
-      this.media.audio.currentTime = progress * duration;
+    if (duration) {
+      this.media.time = progress * duration;
     }
   }
 

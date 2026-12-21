@@ -2058,8 +2058,12 @@ export class EventComponent implements AfterViewInit, OnDestroy {
       EventComponent.activeInteractionPreloads.size < EventComponent.interactionPreloadConcurrency
       && EventComponent.queuedInteractionPreloads.size > 0
     ) {
-      const nextEntry = [...EventComponent.queuedInteractionPreloads.entries()]
-        .sort(([, leftPriority], [, rightPriority]) => leftPriority - rightPriority)[0];
+      let nextEntry: [EventComponent, number] | undefined;
+      for (const entry of EventComponent.queuedInteractionPreloads) {
+        if (EventComponent.activeInteractionPreloads.has(entry[0])) continue;
+        if (!nextEntry || entry[1] < nextEntry[1]) nextEntry = entry;
+        if (entry[1] === 0) break;
+      }
 
       if (!nextEntry) {
         return;
@@ -2178,6 +2182,14 @@ export class EventComponent implements AfterViewInit, OnDestroy {
       (isIntersecting) => {
         if (isIntersecting) {
           this.hasBeenActuallyVisible = true;
+          if (!this.hasLoadedInteractions() && this.record() && this.supportsReactions()) {
+            // Promote a buffered note immediately when it actually becomes visible.
+            if (this.interactionLoadTimer) {
+              clearTimeout(this.interactionLoadTimer);
+              this.interactionLoadTimer = undefined;
+            }
+            EventComponent.enqueueInteractionPreload(this, 0);
+          }
           if (this.hasLoadedInteractions() && this.hasEmptyFeedEngagement()) {
             this.scheduleVisibleInteractionRetry();
           }
@@ -2192,7 +2204,7 @@ export class EventComponent implements AfterViewInit, OnDestroy {
     // Use shared IntersectionObserver service instead of per-component observer
     this.intersectionObserverService.observe(
       eventElement,
-      (isIntersecting) => {
+      (isIntersecting, entry) => {
         if (isIntersecting) {
           // --- Entering viewport (or buffer zone) ---
           // Cancel any pending virtualization — the event is back in view
@@ -2268,7 +2280,7 @@ export class EventComponent implements AfterViewInit, OnDestroy {
             // Capture height immediately while the DOM is still rendered.
             // Use getBoundingClientRect for sub-pixel accuracy with flex layouts.
             const el = this.elementRef.nativeElement as HTMLElement;
-            const height = el.getBoundingClientRect().height;
+            const height = entry.boundingClientRect.height;
 
             if (height > 0) {
               // Debounce: wait 200ms before virtualizing. If the event re-enters
@@ -2616,11 +2628,10 @@ export class EventComponent implements AfterViewInit, OnDestroy {
     const signal = this.interactionAbortController.signal;
 
     if (this.mode() === 'timeline') {
-      await Promise.allSettled([
-        this.loadInteractionCounts(signal, loadGeneration),
-        this.loadAllInteractions(false, signal, loadGeneration),
-        this.loadLatestEditForEvent(),
-      ]);
+      // Optional COUNT and edit lookups must not occupy a feed loading slot.
+      void this.loadInteractionCounts(signal, loadGeneration);
+      void this.loadLatestEditForEvent();
+      await this.loadAllInteractions(false, signal, loadGeneration);
 
       if (this.interactionLoadGeneration === loadGeneration && !signal.aborted) {
         void this.loadDeferredTimelineEngagement(signal, loadGeneration, false);
@@ -2664,9 +2675,8 @@ export class EventComponent implements AfterViewInit, OnDestroy {
           includeQuotes: this.mode() === 'timeline',
           signal,
           onUpdate: (counts) => {
-            if (this.targetRecord()?.event.id !== targetEventId) {
-              return;
-            }
+            if (signal?.aborted || this.targetRecord()?.event.id !== targetEventId ||
+              (loadGeneration !== undefined && loadGeneration !== this.interactionLoadGeneration)) return;
 
             if (counts.reactions > this.reactionCountHint()) {
               this.reactionCountHint.set(counts.reactions);
@@ -2879,6 +2889,14 @@ export class EventComponent implements AfterViewInit, OnDestroy {
     const shouldDeferSecondaryTimelineEngagement = this.mode() === 'timeline' && queryLimit != null;
 
     this.isLoadingReactions.set(true);
+    const showEarlyReactions = (records: NostrRecord[]) => {
+      if (this.reactions().events.length || this.shouldDiscardInteractionLoadResult(targetEventId, signal, loadGeneration)) return;
+      const muted = this.accountState.mutedAccounts();
+      const visible = records.filter(record => !muted.includes(record.event.pubkey));
+      if (!visible.length) return;
+      this.hasMoreReactions.set(queryLimit != null && visible.length >= queryLimit);
+      this.reactions.set(this.buildReactions(visible.slice(0, queryLimit)));
+    };
     try {
       const loadInteractionBatch = (limitOverride = queryLimit, invalidateCacheOverride = invalidateCache) => {
         const interactionsPromise = this.eventService.loadEventInteractions(
@@ -2888,6 +2906,7 @@ export class EventComponent implements AfterViewInit, OnDestroy {
           invalidateCacheOverride,
           skipReplies,
           limitOverride,
+          shouldDeferSecondaryTimelineEngagement ? showEarlyReactions : undefined,
         );
 
         if (shouldDeferSecondaryTimelineEngagement) {
@@ -3000,7 +3019,9 @@ export class EventComponent implements AfterViewInit, OnDestroy {
         this.scheduleVisibleInteractionRetry();
       }
     } finally {
-      this.isLoadingReactions.set(false);
+      if (loadGeneration === undefined || loadGeneration === this.interactionLoadGeneration) {
+        this.isLoadingReactions.set(false);
+      }
     }
   }
 
@@ -3115,6 +3136,7 @@ export class EventComponent implements AfterViewInit, OnDestroy {
   }
 
   private shouldDiscardInteractionLoadResult(targetEventId: string, signal?: AbortSignal, loadGeneration?: number): boolean {
+    if (loadGeneration !== undefined && loadGeneration !== this.interactionLoadGeneration) return true;
     if (signal?.aborted) {
       this.logger.debug('[Loading Interactions] Aborted, discarding results for:', targetEventId.substring(0, 8));
       if (loadGeneration === this.interactionLoadGeneration) {
@@ -3138,6 +3160,15 @@ export class EventComponent implements AfterViewInit, OnDestroy {
     return false;
   }
 
+  private buildReactions(events: NostrRecord[]): ReactionEvents {
+    const data = new Map<string, number>();
+    for (const record of events) {
+      const emoji = record.event.content || '+';
+      data.set(emoji, (data.get(emoji) || 0) + 1);
+    }
+    return { events, data };
+  }
+
   private normalizeInteractionResults(
     interactions: Awaited<ReturnType<EventService['loadEventInteractions']>>,
     quotesResult: NostrRecord[],
@@ -3156,12 +3187,6 @@ export class EventComponent implements AfterViewInit, OnDestroy {
     const visibleReplyEvents = queryLimit != null ? interactions.replyEvents.slice(0, queryLimit) : interactions.replyEvents;
     const visibleReplyCount = queryLimit != null ? Math.min(interactions.replyCount, queryLimit) : interactions.replyCount;
 
-    const reactionData = new Map<string, number>();
-    for (const event of visibleReactionEvents) {
-      const emoji = event.event.content || '+';
-      reactionData.set(emoji, (reactionData.get(emoji) || 0) + 1);
-    }
-
     const reportData = new Map<string, number>();
     for (const event of filteredReportEvents) {
       const reportType = event.event.content || 'other';
@@ -3169,10 +3194,7 @@ export class EventComponent implements AfterViewInit, OnDestroy {
     }
 
     return {
-      reactions: {
-        events: visibleReactionEvents,
-        data: reactionData,
-      },
+      reactions: this.buildReactions(visibleReactionEvents),
       reposts: visibleReposts,
       quotes: visibleQuotes,
       reports: {

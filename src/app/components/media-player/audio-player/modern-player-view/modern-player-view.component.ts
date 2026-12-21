@@ -213,10 +213,7 @@ export class ModernPlayerViewComponent {
 
   onTimeChange(event: Event): void {
     const input = event.target as HTMLInputElement;
-    const value = Number(input.value);
-    if (this.media.audio && Math.abs(this.media.audio.currentTime - value) > 0.5) {
-      this.media.audio.currentTime = value;
-    }
+    this.media.time = input.valueAsNumber;
   }
 
   onVolumeChange(value: number): void {

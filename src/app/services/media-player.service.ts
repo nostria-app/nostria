@@ -70,6 +70,8 @@ export class MediaPlayerService implements OnInitialized {
   private podcastPositions = signal<Record<string, PodcastProgress>>({});
   // Track current blob URL for cleanup to prevent memory leaks
   private currentBlobUrl?: string;
+  // Invalidate async cache lookups on a track switch, close or queue clear.
+  private playbackGeneration = 0;
   // Track current artwork blob URL for cleanup
   private currentArtworkBlobUrl?: string;
   // Track sources where we've already retried without CORS to avoid loops
@@ -276,6 +278,7 @@ export class MediaPlayerService implements OnInitialized {
   }
 
   private async startHtmlAudioPlayback(file: MediaItem, audioSource: string, prioritizeImmediateStart: boolean): Promise<void> {
+    const generation = this.playbackGeneration;
     let resolvedAudioSource = audioSource;
     const preloadedAudio = this.consumePreloadedAudioForCurrentItem(file);
 
@@ -287,7 +290,11 @@ export class MediaPlayerService implements OnInitialized {
     } else if (!prioritizeImmediateStart && (file.type === 'Podcast' || file.type === 'Music')) {
       if (this.shouldResolveAudioUrlViaFetch(resolvedAudioSource)) {
         try {
-          resolvedAudioSource = await this.resolveAudioUrl(resolvedAudioSource);
+          resolvedAudioSource = await this.resolveAudioUrl(resolvedAudioSource, blobUrl => {
+            if (generation === this.playbackGeneration) this.currentBlobUrl = blobUrl;
+            else URL.revokeObjectURL(blobUrl);
+          });
+          if (generation !== this.playbackGeneration) return;
         } catch (err) {
           console.warn('Failed to resolve audio URL, using original source:', err);
         }
@@ -316,9 +323,19 @@ export class MediaPlayerService implements OnInitialized {
     this.audio.addEventListener('loadedmetadata', this.handleLoadedMetadata);
     this.audio.addEventListener('error', this.handleAudioError);
 
-    console.log('Starting audio playback for:', file.source);
-    await this.audio.play();
-    this._isPaused.set(false);
+    // A preloaded track can have fired loadedmetadata before listeners were attached.
+    if (preloadedAudio && this.audio.readyState >= HTMLMediaElement.HAVE_METADATA) {
+      this.handleLoadedMetadata();
+    }
+
+    try {
+      await this.audio.play();
+    } catch (error) {
+      if (generation !== this.playbackGeneration) return;
+      this._isPaused.set(true);
+      throw error;
+    }
+    if (generation === this.playbackGeneration) this._isPaused.set(false);
   }
 
   private async fallbackFromNativeAndroidAudio(): Promise<void> {
@@ -329,9 +346,12 @@ export class MediaPlayerService implements OnInitialized {
     }
 
     try {
+      const generation = this.playbackGeneration;
       this.nativeAndroidAudioActive = false;
       await this.nativeMediaSession.stopAudio();
+      if (generation !== this.playbackGeneration) return;
       await this.startHtmlAudioPlayback(currentItem, nativeSource, false);
+      if (generation !== this.playbackGeneration) return;
       this.syncNativeMediaState();
     } catch (error) {
       console.error('Failed to fall back from native Android audio playback:', error);
@@ -444,7 +464,7 @@ export class MediaPlayerService implements OnInitialized {
       return this.videoElement.currentTime;
     }
 
-    if (this.audio && Number.isFinite(this.audio.currentTime)) {
+    if (!this.nativeAndroidAudioActive && this.audio && Number.isFinite(this.audio.currentTime)) {
       return this.audio.currentTime;
     }
 
@@ -457,7 +477,7 @@ export class MediaPlayerService implements OnInitialized {
       return this.videoElement.duration;
     }
 
-    if (this.audio && Number.isFinite(this.audio.duration) && this.audio.duration > 0) {
+    if (!this.nativeAndroidAudioActive && this.audio && Number.isFinite(this.audio.duration) && this.audio.duration > 0) {
       return this.audio.duration;
     }
 
@@ -516,34 +536,20 @@ export class MediaPlayerService implements OnInitialized {
   }
 
   private seekToPosition(position: number): void {
-    const clampedPosition = Math.max(0, position);
+    if (!Number.isFinite(position)) return;
+    const duration = this.getCurrentPlaybackDuration();
+    const clamped = Math.max(0, Math.min(position, duration ?? Infinity));
 
     if (this.videoMode() && this.videoElement) {
-      const duration = Number.isFinite(this.videoElement.duration) && this.videoElement.duration > 0
-        ? this.videoElement.duration
-        : undefined;
-      this.videoElement.currentTime = duration ? Math.min(duration, clampedPosition) : clampedPosition;
-      this.currentTimeSig.set(this.videoElement.currentTime);
-      this.syncNativeTimeline(true);
+      this.videoElement.currentTime = clamped;
+    } else if (this.nativeAndroidAudioActive) {
+      void this.nativeMediaSession.seekAudio(clamped);
+    } else if (this.audio) {
+      this.audio.currentTime = clamped;
+    } else {
       return;
     }
-
-    if (this.nativeAndroidAudioActive) {
-      this.currentTimeSig.set(clampedPosition);
-      void this.nativeMediaSession.seekAudio(clampedPosition);
-      this.syncNativeTimeline(true);
-      return;
-    }
-
-    if (!this.audio) {
-      return;
-    }
-
-    const duration = Number.isFinite(this.audio.duration) && this.audio.duration > 0
-      ? this.audio.duration
-      : undefined;
-    this.audio.currentTime = duration ? Math.min(duration, clampedPosition) : clampedPosition;
-    this.currentTimeSig.set(this.audio.currentTime);
+    this.currentTimeSig.set(clamped);
     this.syncNativeTimeline(true);
   }
 
@@ -1042,9 +1048,7 @@ export class MediaPlayerService implements OnInitialized {
    */
   private async resolveAudioUrl(
     url: string,
-    trackBlobUrl: (blobUrl: string) => void = blobUrl => {
-      this.currentBlobUrl = blobUrl;
-    }
+    trackBlobUrl: (blobUrl: string) => void
   ): Promise<string> {
     try {
       const response = await fetch(url);
@@ -1490,7 +1494,10 @@ export class MediaPlayerService implements OnInitialized {
 
     try {
       const resolved = new URL(source, window.location.origin);
-      return resolved.origin === window.location.origin;
+      // Stream known formats with byte ranges. Fetching the whole file delays
+      // playback and WebKit can reject the resulting blob even for valid audio.
+      return resolved.origin === window.location.origin &&
+        !/\.(?:mp3|ogg|oga|opus|wav|flac|m4a|aac|webm)$/i.test(resolved.pathname);
     } catch {
       return false;
     }
@@ -1834,16 +1841,19 @@ export class MediaPlayerService implements OnInitialized {
     }
 
     if (this.nativeAndroidAudioActive) {
+      const previousGeneration = this.playbackGeneration;
       this.nativeAndroidAudioActive = false;
       try {
         await this.nativeMediaSession.stopAudio();
       } catch (error) {
         console.warn('Failed to stop previous native Android audio before starting next item:', error);
       }
+      if (previousGeneration !== this.playbackGeneration) return;
     }
 
     // Clean up previous media before starting new one
     this.cleanupCurrentMedia();
+    const generation = this.playbackGeneration;
 
     const hasReadyGaplessAudio = this.hasPreloadedAudioForIndex(this.index, file);
     const prioritizeImmediateStart = this.shouldPrioritizeImmediatePlaybackStart() || hasReadyGaplessAudio;
@@ -1852,6 +1862,13 @@ export class MediaPlayerService implements OnInitialized {
     }
 
     const resolvedArtwork = prioritizeImmediateStart ? file.artwork : await this.resolveArtworkUrl(file);
+    if (generation !== this.playbackGeneration) {
+      if (resolvedArtwork !== file.artwork && resolvedArtwork?.startsWith('blob:')) URL.revokeObjectURL(resolvedArtwork);
+      return;
+    }
+    if (resolvedArtwork !== file.artwork && resolvedArtwork?.startsWith('blob:')) {
+      this.currentArtworkBlobUrl = resolvedArtwork;
+    }
     const currentFile = resolvedArtwork !== file.artwork
       ? { ...file, artwork: resolvedArtwork }
       : file;
@@ -1928,6 +1945,10 @@ export class MediaPlayerService implements OnInitialized {
       if (!prioritizeImmediateStart && file.type === 'Music') {
         try {
           audioSource = await this.offlineMusicService.getCachedAudioUrl(file.source);
+          if (generation !== this.playbackGeneration) {
+            if (audioSource !== file.source && audioSource.startsWith('blob:')) URL.revokeObjectURL(audioSource);
+            return;
+          }
           if (audioSource.startsWith('blob:')) {
             this.currentBlobUrl = audioSource;
           }
@@ -1939,6 +1960,7 @@ export class MediaPlayerService implements OnInitialized {
         }
       }
 
+      if (generation !== this.playbackGeneration) return;
       const podcastPosition = file.type === 'Podcast'
         ? this.restorePodcastPosition(file.source)
         : 0;
@@ -1960,12 +1982,14 @@ export class MediaPlayerService implements OnInitialized {
             canSeek: this.canSeekCurrentItem(file),
           });
 
+          if (generation !== this.playbackGeneration) return;
           this.nativeAndroidAudioActive = true;
           this.currentTimeSig.set(podcastPosition);
           this.durationSig.set(0);
           this._isPaused.set(false);
           this.audio = undefined;
         } catch (error) {
+          if (generation !== this.playbackGeneration) return;
           console.warn('Native Android audio playback failed, falling back to HTML audio:', error);
           this.nativeAndroidAudioSource = undefined;
           this.nativeAndroidAudioFallbackAttempted = true;
@@ -1977,6 +2001,7 @@ export class MediaPlayerService implements OnInitialized {
         await this.startHtmlAudioPlayback(file, audioSource, prioritizeImmediateStart);
       }
 
+      if (generation !== this.playbackGeneration) return;
       this.scheduleGaplessPreload();
     }
 
@@ -2010,13 +2035,7 @@ export class MediaPlayerService implements OnInitialized {
     }
 
     try {
-      const cachedArtwork = await this.offlineMusicService.getCachedImageUrl(file.artwork);
-
-      if (cachedArtwork.startsWith('blob:')) {
-        this.currentArtworkBlobUrl = cachedArtwork;
-      }
-
-      return cachedArtwork;
+      return await this.offlineMusicService.getCachedImageUrl(file.artwork);
     } catch (error) {
       console.warn('Failed to resolve cached artwork, using original artwork:', error);
       return file.artwork;
@@ -2175,6 +2194,7 @@ export class MediaPlayerService implements OnInitialized {
   }
 
   private cleanupCurrentMedia() {
+    this.playbackGeneration++;
     // Save podcast position before cleanup
     const currentItem = this.current();
     if (currentItem?.type === 'Podcast') {
@@ -2185,7 +2205,8 @@ export class MediaPlayerService implements OnInitialized {
       }
     }
 
-    // Reset initialization flag
+    this.currentTimeSig.set(0);
+    this.durationSig.set(0);
     this.videoPlaybackInitialized = false;
 
     // Cleanup blob URL to prevent memory leaks
@@ -2614,42 +2635,15 @@ export class MediaPlayerService implements OnInitialized {
   }
 
   get time() {
-    if (this.nativeAndroidAudioActive) {
-      return Math.floor(this.currentTimeSig());
-    }
-
-    if (!this.audio) {
-      return 10;
-    }
-
-    return Math.floor(this.audio.currentTime);
+    return Math.floor(this.getCurrentPlaybackPosition() ?? 0);
   }
 
-  set time(value) {
-    if (this.nativeAndroidAudioActive) {
-      this.seekToPosition(value);
-      return;
-    }
-
-    if (!this.audio) {
-      return;
-    }
-
-    this.audio.currentTime = value;
-    this.currentTimeSig.set(this.audio.currentTime);
-    this.syncNativeTimeline(true);
+  set time(value: number) {
+    this.seekToPosition(value);
   }
 
   get duration() {
-    if (this.nativeAndroidAudioActive) {
-      return Math.floor(this.durationSig() || 0);
-    }
-
-    if (!this.audio) {
-      return 100;
-    }
-
-    return Math.floor(this.audio.duration);
+    return Math.floor(this.getCurrentPlaybackDuration() ?? 0);
   }
 
   mute() {
@@ -2663,42 +2657,11 @@ export class MediaPlayerService implements OnInitialized {
   }
 
   forward(value: number) {
-    // Support both video and audio playback
-    if (this.videoMode() && this.videoElement) {
-      const currentTime = this.videoElement.currentTime;
-      const duration = this.videoElement.duration || 0;
-      // Only update if values are valid
-      if (isFinite(currentTime) && isFinite(duration)) {
-        this.videoElement.currentTime = Math.min(duration, currentTime + value);
-      }
-    } else if (this.audio) {
-      this.audio.currentTime += value;
-    } else if (this.nativeAndroidAudioActive) {
-      this.seekToPosition(this.currentTimeSig() + value);
-      return;
-    }
-
-    this.currentTimeSig.set(this.getCurrentPlaybackPosition() ?? this.currentTimeSig());
-    this.syncNativeTimeline(true);
+    this.seekToPosition((this.getCurrentPlaybackPosition() ?? 0) + value);
   }
 
   rewind(value: number) {
-    // Support both video and audio playback
-    if (this.videoMode() && this.videoElement) {
-      const currentTime = this.videoElement.currentTime;
-      // Only update if currentTime is valid
-      if (isFinite(currentTime)) {
-        this.videoElement.currentTime = Math.max(0, currentTime - value);
-      }
-    } else if (this.audio) {
-      this.audio.currentTime -= value;
-    } else if (this.nativeAndroidAudioActive) {
-      this.seekToPosition(this.currentTimeSig() - value);
-      return;
-    }
-
-    this.currentTimeSig.set(this.getCurrentPlaybackPosition() ?? this.currentTimeSig());
-    this.syncNativeTimeline(true);
+    this.seekToPosition((this.getCurrentPlaybackPosition() ?? 0) - value);
   }
 
   rate() {
@@ -2797,8 +2760,9 @@ export class MediaPlayerService implements OnInitialized {
     // Hide the media player
     this.layout.showMediaPlayer.set(false);
 
-    // Clear saved queue from localStorage
-    this.localStorage.removeItem(this.MEDIA_STORAGE_KEY);
+    // Queues share a storage key across accounts. Only remove this account's entry.
+    this._isPaused.set(true);
+    void this.save();
 
     // Update media session
     if (this.isMediaSessionSupported) {

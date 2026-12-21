@@ -1,4 +1,4 @@
-import { Component, inject, NgZone, signal, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, inject, signal, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { Router, ActivatedRoute } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -48,7 +48,6 @@ export class MediaQueueComponent implements OnInit {
   private snackBar = inject(MatSnackBar);
   private router = inject(Router);
   private route = inject(ActivatedRoute);
-  private ngZone = inject(NgZone);
   private haptics = inject(HapticsService);
   private layout = inject(LayoutService);
 
@@ -82,23 +81,14 @@ export class MediaQueueComponent implements OnInit {
       this.router.navigate(['/playlists'], { replaceUrl: true });
     }
   }
-  pressedItemIndex = -1;
-
-  onMouseDown(index: number) {
-    this.pressedItemIndex = index;
-  }
-
-  onMouseUp() {
-    this.pressedItemIndex = -1;
-  }
 
   onDragStarted() {
-    this.pressedItemIndex = -1; // Clear pressed state when drag starts
     this.haptics.triggerMedium();
   }
 
   drop(event: CdkDragDrop<string[]>) {
-    const currentMedia = this.media.media();
+    if (event.previousIndex === event.currentIndex) return;
+    const currentMedia = [...this.media.media()];
     moveItemInArray(currentMedia, event.previousIndex, event.currentIndex);
     this.media.media.set(currentMedia);
     this.media.save();
@@ -117,19 +107,6 @@ export class MediaQueueComponent implements OnInit {
     ) {
       this.media.index++;
     }
-  }
-
-  onMouseMove(event: MouseEvent, target: EventTarget | null) {
-    if (!target) return;
-
-    this.ngZone.runOutsideAngular(() => {
-      const element = target as HTMLElement;
-      const rect = element.getBoundingClientRect();
-      const x = event.clientX - rect.left;
-      const y = event.clientY - rect.top;
-      element.style.setProperty('--mouse-x', `${x}px`);
-      element.style.setProperty('--mouse-y', `${y}px`);
-    });
   }
 
   /**
@@ -311,7 +288,7 @@ export class MediaQueueComponent implements OnInit {
   }
 
   isCurrentPlaying(item: MediaItem, index: number): boolean {
-    return this.media.current() === item && this.media.index === index;
+    return this.media.index === index && this.media.current()?.source === item.source;
   }
 
   playItem(index: number) {

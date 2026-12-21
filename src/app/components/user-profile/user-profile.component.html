@@ -59,7 +59,7 @@
     @if (view() === 'comfortable') {
     <div class="user-profile-content">
       <div class="user-profile-name-text">
-        <app-profile-display-name [pubkey]="pubkey()" [disableLink]="disableLink()"></app-profile-display-name>
+        <app-profile-display-name [pubkey]="pubkey()" [prefetchedProfile]="profile()" [parentLoadsProfile]="true" [showFallbackWhileLoading]="true" [disableLink]="disableLink()"></app-profile-display-name>
       </div>
     </div>
     }
@@ -67,7 +67,7 @@
     <!-- Medium (Avatars) view - show name below avatar -->
     @if (view() === 'medium') {
     <div class="user-profile-content medium-name">
-      <app-profile-display-name [pubkey]="pubkey()" [disableLink]="disableLink()"></app-profile-display-name>
+      <app-profile-display-name [pubkey]="pubkey()" [prefetchedProfile]="profile()" [parentLoadsProfile]="true" [showFallbackWhileLoading]="true" [disableLink]="disableLink()"></app-profile-display-name>
     </div>
     }
 
@@ -88,7 +88,7 @@
       <!-- Name section -->
       <a [attr.href]="disableLink() ? null : profileUrl()" class="user-profile-name-link"
         (click)="onProfileClick($event)">
-        <app-profile-display-name [pubkey]="pubkey()" [disableLink]="disableLink()"></app-profile-display-name>
+        <app-profile-display-name [pubkey]="pubkey()" [prefetchedProfile]="profile()" [parentLoadsProfile]="true" [showFallbackWhileLoading]="true" [disableLink]="disableLink()"></app-profile-display-name>
       </a>
 
       <!-- NPUB section - only shown in appropriate views -->
@@ -164,7 +164,7 @@
           }
         </div>
         <span class="user-profile-name name-label">
-          <app-profile-display-name [pubkey]="pubkey()" [disableLink]="disableLink()"></app-profile-display-name>
+          <app-profile-display-name [pubkey]="pubkey()" [prefetchedProfile]="profile()" [parentLoadsProfile]="true" [showFallbackWhileLoading]="true" [disableLink]="disableLink()"></app-profile-display-name>
         </span>
       </a>
     </div>
@@ -195,7 +195,7 @@
         }
       </div>
       <span class="user-profile-name name-label">
-        <app-profile-display-name [pubkey]="pubkey()" [disableLink]="disableLink()"></app-profile-display-name>
+        <app-profile-display-name [pubkey]="pubkey()" [prefetchedProfile]="profile()" [parentLoadsProfile]="true" [showFallbackWhileLoading]="true" [disableLink]="disableLink()"></app-profile-display-name>
       </span>
     </a>
     }
@@ -222,7 +222,7 @@
         }
       </div>
       <span class="user-profile-name chip-label">
-        <app-profile-display-name [pubkey]="pubkey()" [disableLink]="true"></app-profile-display-name>
+        <app-profile-display-name [pubkey]="pubkey()" [prefetchedProfile]="profile()" [parentLoadsProfile]="true" [showFallbackWhileLoading]="true" [disableLink]="true"></app-profile-display-name>
       </span>
     </div>
     }

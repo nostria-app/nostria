@@ -25,8 +25,7 @@ import { DatabaseService } from '../../../services/database.service';
 import { TrustService } from '../../../services/trust.service';
 import { Event, Filter } from 'nostr-tools';
 import { getEffectiveMaxTagsAllowed, MaxFeedTagsAllowed } from '../../../services/local-settings.service';
-
-const PAGE_SIZE = 10;
+import { FeedPage } from '../feed-page';
 
 export interface ListFeedData {
   dTag: string;
@@ -174,7 +173,7 @@ export class ListColumnComponent implements OnDestroy {
 
   // Events
   private allEvents = signal<Event[]>([]);
-  private displayCount = signal(PAGE_SIZE);
+  private readonly page = new FeedPage();
 
   // Filtered events based on settings
   private filteredEvents = computed(() => {
@@ -229,12 +228,12 @@ export class ListColumnComponent implements OnDestroy {
   });
 
   // Computed signals
-  displayedEvents = computed(() => this.filteredEvents().slice(0, this.displayCount()));
+  displayedEvents = computed(() => this.filteredEvents().slice(0, this.page.limit()));
   hasEvents = computed(() => this.displayedEvents().length > 0);
   // In mentioned mode, we can always fetch more from relays until the relay returns nothing.
   // In authored mode, we only paginate through the locally-loaded set.
   hasMore = computed(() => {
-    const localHasMore = this.displayCount() < this.filteredEvents().length;
+    const localHasMore = this.page.limit() < this.filteredEvents().length;
     if (localHasMore) return true;
     // In mentioned mode, there may be older events on the relay
     if (this.mentionedMode() && this.mentionedHasMore()) return true;
@@ -273,7 +272,7 @@ export class ListColumnComponent implements OnDestroy {
   ): Promise<void> {
     const generation = ++this.generation;
     const pubkeys = data?.pubkeys ?? [];
-    this.displayCount.set(PAGE_SIZE);
+    this.page.reset();
     this.mentionedUntilCursor.set(null);
     this.mentionedHasMore.set(mentioned && pubkeys.length > 0);
     this.mentionedEmptyFetchCount = 0;
@@ -416,6 +415,7 @@ export class ListColumnComponent implements OnDestroy {
     for (const event of events) loaded.set(event.id, event);
     if (loaded.size !== previousSize) {
       this.allEvents.set([...loaded.values()].sort((a, b) => b.created_at - a.created_at));
+      if (previousSize === 0) this.page.prefetchAuthors(this.displayedEvents());
     }
     return loaded.size - previousSize;
   }
@@ -426,11 +426,11 @@ export class ListColumnComponent implements OnDestroy {
 
   loadMore(): void {
     if (this.isLoadingMore()) return;
-    const localHasMore = this.displayCount() < this.filteredEvents().length;
+    const localHasMore = this.page.limit() < this.filteredEvents().length;
 
     if (localHasMore) {
       // Still have locally loaded events to show
-      this.displayCount.update(count => count + PAGE_SIZE);
+      this.page.append();
     } else if (this.mentionedMode() && this.mentionedHasMore() && !this.isLoading()) {
       // In mentioned mode with all local events displayed — fetch the next page from relays
       this.fetchNextMentionedPage();
@@ -462,7 +462,7 @@ export class ListColumnComponent implements OnDestroy {
         }
       } else {
         this.mentionedEmptyFetchCount = 0;
-        this.displayCount.update(count => count + PAGE_SIZE);
+        this.page.append();
       }
     } catch (err) {
       this.logger.error('[ListColumn] Error fetching next mentioned page:', err);

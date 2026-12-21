@@ -1,4 +1,4 @@
-import { inject, Injector, signal, OnDestroy, Service } from '@angular/core';
+import { inject, signal, OnDestroy, Service } from '@angular/core';
 import { DatabaseService } from './database.service';
 import { NostrRecord } from '../interfaces';
 import { LoggerService } from './logger.service';
@@ -12,7 +12,6 @@ import { AccountRelayService } from './relays/account-relay';
 import { RelaysService } from './relays/relays';
 import { RelayPoolService } from './relays/relay-pool';
 import { PerformanceMetricsService } from './performance-metrics.service';
-import type { AccountStateService } from './account-state.service';
 
 export interface DataOptions {
   cache?: boolean; // Whether to use cache
@@ -61,22 +60,11 @@ export class DataService implements OnDestroy {
   private readonly cache = inject(Cache);
   private readonly relaysService = inject(RelaysService);
   private readonly relayPool = inject(RelayPoolService);
-  private readonly injector = inject(Injector);
   private readonly perfMetrics = inject(PerformanceMetricsService);
 
-  // Lazy-loaded to avoid circular dependency
-  private get accountState(): AccountStateService {
-    return this.injector.get(
-      // Dynamically import to avoid circular dependency at module load time
-      (() => {
-        const { AccountStateService } = require('./account-state.service');
-        return AccountStateService;
-      })()
-    );
-  }
-
-  // Map to track pending profile requests to prevent race conditions
-  private pendingProfileRequests = new Map<string, Promise<NostrRecord | undefined>>();
+  private readonly pendingProfileRequests = new Map<string, Promise<NostrRecord | undefined>>();
+  private readonly refreshingProfiles = new Set<string>();
+  private profileReads?: { authors: string[]; results: Promise<Map<string, Event>> };
 
   // Signal to track deep discovery status for UI feedback
   readonly deepDiscoveryStatus = signal<DeepDiscoveryStatus | null>(null);
@@ -509,7 +497,6 @@ export class DataService implements OnDestroy {
           this.setCachedProfileRecord(cacheKey, record, { persistent: true });
           results.set(event.pubkey, record);
 
-          await this.database.saveEvent(event);
           await this.saveEventToDatabase(event);
           await this.processEventForRelayHints(event);
 
@@ -555,7 +542,6 @@ export class DataService implements OnDestroy {
             this.setCachedProfileRecord(cacheKey, record, { persistent: true });
             loaded++;
 
-            await this.database.saveEvent(event);
             await this.saveEventToDatabase(event);
             await this.processEventForRelayHints(event);
 
@@ -617,94 +603,69 @@ export class DataService implements OnDestroy {
       return result;
     }
 
-    // OPTIMIZATION: For returning users, wait briefly for profile cache to load from storage
-    // This prevents 30+ individual storage lookups on initial page load
-    const currentPubkey = this.accountState.pubkey();
-    if (currentPubkey && this.accountState.hasProfileDiscoveryBeenDone(currentPubkey)) {
-      // Returning user - wait briefly for cache load if not already loaded
-      if (!this.accountState.profileCacheLoaded()) {
-        const maxWaitTime = 300; // Wait max 300ms for cache
-        const pollInterval = 20;
-        let waited = 0;
-
-        while (!this.accountState.profileCacheLoaded() && waited < maxWaitTime) {
-          await new Promise(resolve => setTimeout(resolve, pollInterval));
-          waited += pollInterval;
-        }
-
-        if (waited > 0 && waited < maxWaitTime) {
-          // Cache loaded during our wait - profile might be there now
-          const cached = this.cache.get<NostrRecord>(cacheKey);
-          if (cached) {
-            this.perfMetrics.incrementCounter('data.getProfile.cache_hit');
-            this.perfMetrics.endTimer('data.getProfile');
-            return cached;
-          }
-        }
+    // Serve memory hits even during account startup or a background refresh.
+    const cached = this.getCachedProfile(pubkey);
+    if (cached) {
+      if (refresh || this.isProfileStale(cacheKey)) {
+        this.refreshProfileInBackground(pubkey, cacheKey);
       }
+      this.perfMetrics.incrementCounter('data.getProfile.cache_hit');
+      this.perfMetrics.endTimer('data.getProfile');
+      return cached;
     }
 
-    // CRITICAL: Check pending requests FIRST, synchronously, before any async work
-    // This prevents the race condition where multiple callers slip through before
-    // the promise is set in the map
-    if (this.pendingProfileRequests.has(pubkey)) {
-      this.logger.debug(`[Dedup] Returning existing pending request for profile: ${pubkey.substring(0, 8)}...`);
+    const requestKey = deepResolve && allowDeepResolve ? `deep-${pubkey}` : pubkey;
+    const pending = this.pendingProfileRequests.get(requestKey);
+    if (pending) {
       this.perfMetrics.incrementCounter('data.getProfile.deduped');
       this.perfMetrics.endTimer('data.getProfile');
-      return this.pendingProfileRequests.get(pubkey);
+      return pending;
     }
 
-    // Always check cache first to return immediately if available
-    if (this.cache.has(cacheKey)) {
-      const record = this.cache.get<NostrRecord>(cacheKey);
-      if (record) {
-        // If refresh is explicitly requested OR profile is stale (>24h old), refresh in background
-        if (refresh || this.isProfileStale(cacheKey)) {
-          // Only log if not already pending to reduce console spam
-          if (!this.pendingProfileRequests.has(pubkey)) {
-            this.logger.debug(`[Profile] Refreshing ${refresh ? 'on request' : 'stale'} profile in background: ${pubkey.substring(0, 8)}...`);
-            this.refreshProfileInBackground(pubkey, cacheKey);
-          }
-        }
-        this.perfMetrics.incrementCounter('data.getProfile.cache_hit');
-        this.perfMetrics.endTimer('data.getProfile');
-        return record;
-      }
-    }
-
-    // CRITICAL: Create and set the promise SYNCHRONOUSLY before any await
-    // This ensures subsequent calls see the pending request immediately
-    // Only log when pending count is high (indicates potential issue)
-    if (this.pendingProfileRequests.size > 10) {
-      this.logger.debug(`[Profile] New request for: ${pubkey.substring(0, 8)}... (pending: ${this.pendingProfileRequests.size})`);
-    }
-
-    // Create a deferred promise that we can set immediately
-    let resolvePromise: (value: NostrRecord | undefined) => void;
-    let rejectPromise: (error: unknown) => void;
-    const profilePromise = new Promise<NostrRecord | undefined>((resolve, reject) => {
-      resolvePromise = resolve;
-      rejectPromise = reject;
-    });
-
-    // Set the promise in the map IMMEDIATELY (synchronously)
-    this.pendingProfileRequests.set(pubkey, profilePromise);
-
-    // Now do the async work
+    const request = this.loadProfile(pubkey, cacheKey, refresh, deepResolve, allowDeepResolve);
+    this.pendingProfileRequests.set(requestKey, request);
+    let missing = false;
     try {
-      const result = await this.loadProfile(pubkey, cacheKey, refresh, deepResolve, allowDeepResolve);
-      resolvePromise!(result);
+      const result = await request;
+      missing = !result;
       return result;
-    } catch (error) {
-      rejectPromise!(error);
-      throw error;
     } finally {
       this.perfMetrics.endTimer('data.getProfile');
-      // Clean up the pending request after a longer delay to catch late duplicates (5 seconds)
-      setTimeout(() => {
-        this.pendingProfileRequests.delete(pubkey);
-      }, 5000);
+      const clear = () => {
+        if (this.pendingProfileRequests.get(requestKey) === request) this.pendingProfileRequests.delete(requestKey);
+      };
+      if (missing) setTimeout(clear, 5000);
+      else clear();
     }
+  }
+
+  // Group authors requested in one render into a single IndexedDB transaction.
+  // Relay misses still use each author's own outbox.
+  private async readStoredProfile(pubkey: string): Promise<Event | undefined> {
+    if (!this.profileReads) {
+      const authors: string[] = [];
+      const results = Promise.resolve().then(async () => {
+        this.profileReads = undefined;
+        const latest = new Map<string, Event>();
+        try {
+          const events = await this.database.getEventsByPubkeyAndKind(authors, kinds.Metadata);
+          for (const event of events) {
+            // NIP-01 replaceable events prefer the lowest ID on timestamp ties.
+            const previous = latest.get(event.pubkey);
+            if (!previous || event.created_at > previous.created_at ||
+              (event.created_at === previous.created_at && event.id < previous.id)) {
+              latest.set(event.pubkey, event);
+            }
+          }
+        } catch (error) {
+          this.logger.warn('Profile cache read failed, falling back to relays', error);
+        }
+        return latest;
+      });
+      this.profileReads = { authors, results };
+    }
+    this.profileReads.authors.push(pubkey);
+    return (await this.profileReads.results).get(pubkey);
   }
 
   private async loadProfile(
@@ -714,92 +675,40 @@ export class DataService implements OnDestroy {
     deepResolve = false,
     allowDeepResolve = false
   ): Promise<NostrRecord | undefined> {
-    let metadata: Event | null = null;
-    let record: NostrRecord | undefined = undefined;
-    let foundViaDeepResolution = false;
-
-    if (refresh) {
-      // When refresh is true, skip storage and go directly to relays for fresh data
-      // Reduced logging to prevent console spam
-      metadata = this.asValidNostrEvent(await this.sharedRelayEx.get(pubkey, {
-        authors: [pubkey],
-        kinds: [kinds.Metadata],
-      }), `loadProfile(refresh)-relay:${pubkey.substring(0, 8)}`);
-
-      // If not found via normal relay fetch, attempt deep resolution (ONLY if explicitly enabled)
-      if (!metadata && deepResolve && allowDeepResolve) {
-        this.logger.info(`[Profile Deep Resolution] Profile not found on user relays for ${pubkey.substring(0, 8)}..., attempting deep resolution`);
-        metadata = this.asValidNostrEvent(
-          await this.loadProfileWithDeepResolution(pubkey),
-          `loadProfile(refresh)-deep-resolution:${pubkey.substring(0, 8)}`
-        );
-        if (metadata) {
-          foundViaDeepResolution = true;
-        }
-      }
-
-      if (metadata) {
-        record = this.toRecord(metadata);
-        // Store profile in persistent cache (never expires based on TTL)
-        // We check staleness manually (24h) instead of using cache expiration
+    if (!refresh) {
+      const stored = await this.readStoredProfile(pubkey);
+      // The account cache may have warmed while IndexedDB was reading.
+      const cached = this.getCachedProfile(pubkey);
+      if (cached && (!stored || cached.event.created_at >= stored.created_at)) return cached;
+      if (stored && this.isValidNostrEvent(stored)) {
+        const record = this.toRecord(stored);
         this.setCachedProfileRecord(cacheKey, record, { persistent: true });
-        await this.database.saveEvent(metadata);
-        // Also save to new DatabaseService for Summary queries
-        await this.saveEventToDatabase(metadata);
-        // Process relay hints when saving metadata
-        await this.processEventForRelayHints(metadata);
-
-        // If found via deep resolution, re-publish to user's relays to help future lookups
-        if (foundViaDeepResolution) {
-          await this.republishProfileToUserRelays(pubkey, metadata);
-        }
-      }
-    } else {
-      // Normal flow: try storage first, then relays if not found
-      metadata = this.asValidNostrEvent(
-        await this.database.getEventByPubkeyAndKind(pubkey, kinds.Metadata),
-        `loadProfile(storage):${pubkey.substring(0, 8)}`
-      );
-
-      if (metadata) {
-        record = this.toRecord(metadata);
-        this.setCachedProfileRecord(cacheKey, record, { persistent: true });
-      } else {
-        // Try to get from relays - reduced logging to prevent console spam
-        metadata = this.asValidNostrEvent(await this.sharedRelayEx.get(pubkey, {
-          authors: [pubkey],
-          kinds: [kinds.Metadata],
-        }), `loadProfile(relay):${pubkey.substring(0, 8)}`);
-
-        // If not found via normal relay fetch, attempt deep resolution (ONLY if explicitly enabled)
-        if (!metadata && deepResolve && allowDeepResolve) {
-          this.logger.info(`[Profile Deep Resolution] Profile not found on user relays for ${pubkey.substring(0, 8)}..., attempting deep resolution`);
-          metadata = this.asValidNostrEvent(
-            await this.loadProfileWithDeepResolution(pubkey),
-            `loadProfile(deep-resolution):${pubkey.substring(0, 8)}`
-          );
-          if (metadata) {
-            foundViaDeepResolution = true;
-          }
-        }
-
-        if (metadata) {
-          record = this.toRecord(metadata);
-          this.setCachedProfileRecord(cacheKey, record, { persistent: true });
-          await this.database.saveEvent(metadata);
-          // Also save to new DatabaseService for Summary queries
-          await this.saveEventToDatabase(metadata);
-          // Process relay hints when saving metadata
-          await this.processEventForRelayHints(metadata);
-
-          // If found via deep resolution, re-publish to user's relays to help future lookups
-          if (foundViaDeepResolution) {
-            await this.republishProfileToUserRelays(pubkey, metadata);
-          }
-        }
+        return record;
       }
     }
 
+    let metadata = this.asValidNostrEvent(await this.sharedRelayEx.get(pubkey, {
+      authors: [pubkey],
+      kinds: [kinds.Metadata],
+    }), `loadProfile(relay):${pubkey.substring(0, 8)}`);
+
+    const useDeepResolution = !metadata && deepResolve && allowDeepResolve;
+    if (useDeepResolution) {
+      metadata = this.asValidNostrEvent(
+        await this.loadProfileWithDeepResolution(pubkey),
+        `loadProfile(deep-resolution):${pubkey.substring(0, 8)}`
+      );
+    }
+    if (!metadata) return undefined;
+
+    const record = this.toRecord(metadata);
+    this.setCachedProfileRecord(cacheKey, record, { persistent: true });
+    const save = this.saveEventToDatabase(metadata);
+    const hints = this.processEventForRelayHints(metadata).catch(error =>
+      this.logger.warn('Failed to save profile relay hints', error)
+    );
+    if (refresh || useDeepResolution) await Promise.all([save, hints]);
+    if (useDeepResolution) await this.republishProfileToUserRelays(pubkey, metadata);
     return record;
   }
 
@@ -1202,27 +1111,11 @@ export class DataService implements OnDestroy {
   }
 
   private refreshProfileInBackground(pubkey: string, cacheKey: string): void {
-    // If refresh is true, we will refresh it in the background.
-    queueMicrotask(async () => {
-      try {
-        const fresh = await this.sharedRelayEx.get(pubkey, {
-          authors: [pubkey],
-          kinds: [kinds.Metadata],
-        });
-
-        if (fresh) {
-          const freshRecord = this.toRecord(fresh);
-          this.setCachedProfileRecord(cacheKey, freshRecord);
-          await this.database.saveEvent(fresh);
-          // Also save to new DatabaseService for Summary queries
-          await this.saveEventToDatabase(fresh);
-          // Process relay hints when saving fresh metadata
-          await this.processEventForRelayHints(fresh);
-        }
-      } catch (error) {
-        this.logger.warn(`Failed to refresh profile in background for ${pubkey}:`, error);
-      }
-    });
+    if (this.refreshingProfiles.has(pubkey)) return;
+    this.refreshingProfiles.add(pubkey);
+    void this.loadProfile(pubkey, cacheKey, true)
+      .catch(error => this.logger.warn('Failed to refresh profile in background', error))
+      .finally(() => this.refreshingProfiles.delete(pubkey));
   }
 
   private setCachedProfileRecord(cacheKey: string, record: NostrRecord, options?: CacheOptions): void {

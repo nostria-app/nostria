@@ -1181,12 +1181,12 @@ export class EventService {
       this.logger.debug('Failed to resolve COUNT relays:', error);
     }
 
-    if (relayUrls.length === 0) {
+    if (options.signal?.aborted || relayUrls.length === 0) {
       return counts;
     }
 
     const publish = () => {
-      options.onUpdate?.({ ...counts });
+      if (!options.signal?.aborted) options.onUpdate?.({ ...counts });
     };
 
     let queriedAnyRelay = false;
@@ -1260,6 +1260,7 @@ export class EventService {
      * while keeping relay subscription fan-out low for timeline views.
      */
     limit?: number,
+    onReactions?: (records: NostrRecord[]) => void,
   ): Promise<EventInteractions> {
     this.logger.info('loadEventInteractions called with eventId:', eventId, 'pubkey:', pubkey, 'skipReplies:', skipReplies, 'limit:', limit);
 
@@ -1283,7 +1284,9 @@ export class EventService {
           if (limit) {
             // OPTIMIZED PATH: Separate queries per kind with limits
             // This dramatically reduces data loaded for popular posts in feeds
-            return this.loadEventInteractionsWithLimits(eventId, eventKind, pubkey, repostKind, skipReplies, limit, invalidateCache);
+            return this.loadEventInteractionsWithLimits(
+              eventId, eventKind, pubkey, repostKind, skipReplies, limit, invalidateCache, onReactions
+            );
           }
 
           // LEGACY PATH: Single combined query without limits (used when viewing full event details)
@@ -1333,11 +1336,7 @@ export class EventService {
   }
 
   /**
-   * Load interactions with per-kind limits for feed optimization.
-   * Uses a single combined relay query sized to cover multiple interaction buckets.
-   * This keeps feed interaction loading under relay subscription limits while still
-   * giving the timeline enough data to derive per-kind counters and trigger
-   * verification when a saturated combined query may have truncated a category.
+   * Keep reactions independent of slow or saturated reply queries.
    */
   private async loadEventInteractionsWithLimits(
     eventId: string,
@@ -1347,6 +1346,7 @@ export class EventService {
     skipReplies: boolean,
     limit: number,
     invalidateCache: boolean,
+    onReactions?: (records: NostrRecord[]) => void,
   ): Promise<EventInteractions> {
     const queryOptions = {
       cache: true,
@@ -1374,7 +1374,13 @@ export class EventService {
         reactionFamilyKinds,
         eventId,
         { ...queryOptions, limit: reactionFamilyLimit },
-      ),
+      ).then(records => {
+        if (onReactions && !skipReplies) {
+          const reactions = records.filter(record => record.event.kind === kinds.Reaction);
+          if (reactions.length) onReactions(reactions);
+        }
+        return records;
+      }),
       skipReplies
         ? Promise.resolve([] as NostrRecord[])
         : this.userDataService.getEventsByKindsAndEventTag(
@@ -1382,7 +1388,10 @@ export class EventService {
           replyKinds,
           eventId,
           { ...queryOptions, limit: replyLimit },
-        ),
+        ).catch(error => {
+          this.logger.debug('Reply lookup failed, retaining available reactions', error);
+          return [];
+        }),
     ]);
 
     const allRecords = skipReplies

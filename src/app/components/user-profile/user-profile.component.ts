@@ -126,38 +126,12 @@ export class UserProfileComponent implements AfterViewInit, OnDestroy {
   // Flag to track if component is visible
   private isVisible = signal(false);
 
-  // Debounce control variables
-  private debouncedLoadTimer?: number;
-  private readonly DEBOUNCE_TIME = 100; // milliseconds - reduced for faster display
-
   /**
    * Normalized hex pubkey - handles both hex and npub inputs
    */
-  private normalizedPubkey = computed<string>(() => {
-    const pubkey = this.pubkey();
-    if (!pubkey) {
-      return '';
-    }
-
-    // If it's already a valid hex pubkey, return it
-    if (this.utilities.isValidHexPubkey(pubkey)) {
-      return pubkey;
-    }
-
-    // If it's an npub, convert to hex
-    if (pubkey.startsWith('npub1')) {
-      try {
-        const hexPubkey = this.utilities.getPubkeyFromNpub(pubkey);
-        if (this.utilities.isValidHexPubkey(hexPubkey)) {
-          return hexPubkey;
-        }
-      } catch {
-        // Fall through to return empty
-      }
-    }
-
-    return '';
-  });
+  private readonly normalizedPubkey = computed(() =>
+    this.utilities.safeGetHexPubkey((this.pubkey() ?? '').trim().replace(/^nostr:/i, '')) ?? ''
+  );
 
   npubValue = computed<string>(() => {
     const pubkey = this.normalizedPubkey();
@@ -204,6 +178,7 @@ export class UserProfileComponent implements AfterViewInit, OnDestroy {
             this.isLoading.set(false);
             this.error.set('');
             this.imageLoadError.set(false);
+            this.fetchedTrustRank.set(undefined);
           });
         }
 
@@ -219,15 +194,7 @@ export class UserProfileComponent implements AfterViewInit, OnDestroy {
           if (cachedProfile) {
             this.profile.set(cachedProfile);
             this.isLoading.set(false);
-          } else {
-            // Only load profile data when the component is visible and not scrolling
-            if (this.isVisible() && !this.layout.isScrolling() && !this.profile()) {
-              this.debouncedLoadProfileData(pubkey);
-            }
           }
-
-          // Load trust metrics if not provided via input (same path as hover card)
-          this.loadTrustMetrics(pubkey);
         });
       }
     });
@@ -250,29 +217,17 @@ export class UserProfileComponent implements AfterViewInit, OnDestroy {
       }
     });
 
-    // Effect to trigger load when scrolling stops if the component is visible but not loaded
+    // Observe once for both the avatar and its display name. Scrolling should
+    // not prevent an already visible author from resolving.
     effect(() => {
-      const isScrolling = this.layout.isScrolling();
-      const isVisible = this.isVisible();
-      const profile = this.profile();
-      const isLoading = this.isLoading();
-      const pubkey = this.pubkey();
-
-      if (!isScrolling && isVisible && !profile && !isLoading && pubkey) {
-        untracked(() => {
-          this.debouncedLoadProfileData(pubkey);
-        });
-      }
+      if (!this.isVisible()) return;
+      const pubkey = this.normalizedPubkey();
+      if (!pubkey) return;
+      untracked(() => {
+        if (!this.profile() && !this.isLoading()) void this.loadProfileData(pubkey);
+        if (this.fetchedTrustRank() === undefined) void this.loadTrustMetrics(pubkey);
+      });
     });
-
-    // Additional effect to watch for visibility changes and scrolling status
-    // effect(() => {
-    //     if (this.isVisible() && !this.isScrolling() && this.pubkey() && !this.profile()) {
-    //         untracked(() => {
-    //             this.debouncedLoadProfileData(this.pubkey());
-    //         });
-    //     }
-    // });
   }
 
   getInfoClass() {
@@ -298,9 +253,7 @@ export class UserProfileComponent implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    // Clean up the observer and timers when component is destroyed
     this.disconnectObserver();
-    this.clearDebounceTimer();
   }
 
   /**
@@ -327,7 +280,7 @@ export class UserProfileComponent implements AfterViewInit, OnDestroy {
 
       // Fetch from TrustService (DB → relay pipeline, same as hover card)
       const metrics = await this.trustService.fetchMetrics(pubkey);
-      if (metrics?.rank !== undefined) {
+      if (metrics?.rank !== undefined && this.normalizedPubkey() === pubkey) {
         this.fetchedTrustRank.set(metrics.rank);
       }
     } catch {
@@ -336,54 +289,15 @@ export class UserProfileComponent implements AfterViewInit, OnDestroy {
   }
 
   private setupIntersectionObserver(): void {
-    this.disconnectObserver(); // Ensure any existing observer is disconnected
-
-    // Use the shared IntersectionObserver service instead of creating per-component observer
     this.intersectionObserverService.observe(
       this.elementRef.nativeElement,
-      (isIntersecting) => {
-        // Update visibility state
-        this.isVisible.set(isIntersecting);
-
-        if (isIntersecting && !this.layout.isScrolling()) {
-          // Using the debounced load function to prevent rapid loading during scroll
-          if (!this.profile() && !this.isLoading()) {
-            this.debouncedLoadProfileData(this.pubkey());
-          }
-        }
-      },
-      {
-        threshold: 0.01, // Trigger when at least 1% is visible
-        rootMargin: '200px', // Start loading 200px before entering viewport
-      }
+      visible => this.isVisible.set(visible),
+      { threshold: 0, rootMargin: '240px 0px 600px' }
     );
   }
 
   private disconnectObserver(): void {
     this.intersectionObserverService.unobserve(this.elementRef.nativeElement);
-  }
-
-  /**
-   * Debounces the profile data loading to prevent excessive API calls during scrolling
-   */
-  private debouncedLoadProfileData(pubkeyValue: string): void {
-    // Clear any existing timer
-    this.clearDebounceTimer();
-
-    // Set a new timer
-    this.debouncedLoadTimer = window.setTimeout(() => {
-      // Only proceed if we're visible and not currently scrolling
-      if (this.isVisible() && !this.layout.isScrolling()) {
-        this.loadProfileData(pubkeyValue);
-      }
-    }, this.DEBOUNCE_TIME);
-  }
-
-  private clearDebounceTimer(): void {
-    if (this.debouncedLoadTimer) {
-      window.clearTimeout(this.debouncedLoadTimer);
-      this.debouncedLoadTimer = undefined;
-    }
   }
 
   copyEventData(): void {

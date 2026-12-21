@@ -3,6 +3,7 @@ import {
   inject,
   computed,
   signal,
+  linkedSignal,
   input,
   output,
   effect,
@@ -138,8 +139,21 @@ export class AudioPlayerComponent {
   }
 
   // Computed values for display
-  currentTime = computed(() => this.media.currentTimeSig());
-  duration = computed(() => this.media.durationSig());
+  readonly playbackLabel = computed(() => this.media.paused
+    ? $localize`:@@podcasts.action.play:Play`
+    : $localize`:@@podcasts.action.pause:Pause`);
+  readonly scrubPosition = linkedSignal({
+    source: this.media.current,
+    computation: (): number | null => null,
+  });
+  readonly currentTime = computed(() => this.scrubPosition() ?? this.media.currentTimeSig());
+  readonly duration = computed(() => {
+    const seconds = this.media.durationSig();
+    return Number.isFinite(seconds) && seconds > 0 && !this.media.current()?.isLiveStream ? seconds : 0;
+  });
+  readonly progress = computed(() => this.duration()
+    ? Math.min(100, Math.max(0, this.currentTime() / this.duration() * 100))
+    : 0);
   isPodcast = computed(() => this.media.current()?.type === 'Podcast');
   isMusicTrack = computed(() => this.media.current()?.type === 'Music');
   queue = computed(() => this.media.media());
@@ -203,14 +217,9 @@ export class AudioPlayerComponent {
     this.expandedPanelTab.set('queue');
   }
 
-  onTimeChange(event: Event): void {
-    const input = event.target as HTMLInputElement;
-    const value = Number(input.value);
-
-    // Only update if value actually changed to avoid jitter
-    if (this.media.audio && Math.abs(this.media.audio.currentTime - value) > 0.5) {
-      this.media.audio.currentTime = value;
-    }
+  commitSeek(seconds: number): void {
+    if (this.duration()) this.media.time = seconds;
+    this.scrubPosition.set(null);
   }
 
   onVolumeChange(value: number): void {

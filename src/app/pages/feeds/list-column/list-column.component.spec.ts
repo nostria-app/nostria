@@ -1,6 +1,7 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import type { Event } from 'nostr-tools';
+import { DataService } from '../../../services/data.service';
 import { DatabaseService } from '../../../services/database.service';
 import { LoggerService } from '../../../services/logger.service';
 import { AccountRelayService } from '../../../services/relays/account-relay';
@@ -17,6 +18,7 @@ describe('ListColumnComponent', () => {
   }
 
   function setup() {
+    const getProfile = vi.fn<DataService['getProfile']>().mockResolvedValue(undefined);
     const read = vi.fn<DatabaseService['getEventsByPubkeyAndKind']>().mockResolvedValue([]);
     const authored = vi.fn<SharedRelayService['getMany']>().mockResolvedValue([]);
     const mentioned = vi.fn<AccountRelayService['getMany']>().mockResolvedValue([]);
@@ -24,6 +26,9 @@ describe('ListColumnComponent', () => {
       imports: [ListColumnComponent],
       providers: [
         provideZonelessChangeDetection(),
+        { provide: DataService, useValue: {
+          getProfile, getCachedProfile: () => undefined,
+        } satisfies Pick<DataService, 'getProfile' | 'getCachedProfile'> },
         { provide: DatabaseService, useValue: { getEventsByPubkeyAndKind: read } },
         { provide: SharedRelayService, useValue: { getMany: authored } },
         { provide: AccountRelayService, useValue: { getMany: mentioned } },
@@ -35,7 +40,7 @@ describe('ListColumnComponent', () => {
     const fixture = TestBed.createComponent(ListColumnComponent);
     fixture.componentRef.setInput('listData', list);
     fixture.componentRef.setInput('filterKinds', [1]);
-    return { fixture, column: fixture.componentInstance, read, authored, mentioned };
+    return { fixture, column: fixture.componentInstance, read, authored, mentioned, getProfile };
   }
 
   it('displays cached rows early and drops late relay batches after membership changes', async () => {
@@ -56,6 +61,15 @@ describe('ListColumnComponent', () => {
     finish([note(0)]);
     await fixture.whenStable();
     expect(column.displayedEvents()).toEqual([note(2)]);
+  });
+
+  it('warms only distinct authors in the first four rows, without waiting for the cards', async () => {
+    const { fixture, read, getProfile } = setup();
+    const authors = ['a', 'b', 'a', 'c', 'd'].map(letter => letter.repeat(64));
+    read.mockResolvedValueOnce(authors.map((pubkey, i) => ({ ...note(i), pubkey })));
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(getProfile).toHaveBeenCalledTimes(3));
+    expect(getProfile.mock.calls.map(([key]) => key)).toEqual([authors[0], authors[1], authors[3]]);
   });
 
   it('limits the DOM to one additional page even when a relay returns many mentions', async () => {
