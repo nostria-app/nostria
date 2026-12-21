@@ -41,7 +41,6 @@ markdownRenderer.image = ({
     class="article-image"
     loading="lazy"
     decoding="async"
-    onclick="window.open('${sanitizedHref}', '_blank')"
     style="cursor: pointer;"
   />`;
 };
@@ -92,7 +91,6 @@ markdownRenderer.link = ({ href, title, tokens }: any): string => {
       class="article-image"
       loading="lazy"
       decoding="async"
-      onclick="window.open('${sanitizedHref}', '_blank')"
       style="cursor: pointer;"
     />`;
   }

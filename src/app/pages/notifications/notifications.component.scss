@@ -594,6 +594,31 @@
       }
     }
 
+    .follow-avatars {
+      position: absolute;
+      inset: 0;
+
+      app-user-profile {
+        position: absolute;
+        max-width: 62%;
+        height: 62%;
+        border-radius: 50%;
+        background: var(--mat-sys-surface-container);
+        box-shadow: 0 0 0 2px var(--mat-sys-surface);
+      }
+
+      app-user-profile:nth-child(2) { inset-inline-end: 0; }
+      app-user-profile:nth-child(2):last-child { bottom: 12%; }
+      app-user-profile:nth-child(3) { bottom: 0; inset-inline-start: 8%; }
+      app-user-profile:first-child { z-index: 1; }
+
+      ::ng-deep .avatar-only .default-user-avatar {
+        width: 100% !important;
+        height: 100% !important;
+        font-size: 30px !important;
+      }
+    }
+
     // Default avatar when no author pubkey
     .notification-default-avatar {
       width: 56px;
@@ -693,6 +718,14 @@
       gap: 8px;
       min-width: 0; // Allow flex items to shrink
       flex-wrap: wrap;
+
+      .follow-title {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+        overflow-wrap: anywhere;
+      }
 
       .notification-author-name {
         color: var(--mat-sys-primary);

@@ -193,26 +193,17 @@
 }
 
 .x-embed-host {
-  display: flex;
-  justify-content: center;
-  overflow: visible;
-  padding: 0;
   min-width: 0;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+  color: var(--mat-sys-on-surface);
 
-  ::ng-deep blockquote.twitter-tweet,
-  ::ng-deep .twitter-tweet {
-    width: 100% !important;
-    max-width: 100% !important;
-    margin: 0 !important;
+  ::ng-deep blockquote {
+    margin: 0;
   }
 
-  ::ng-deep iframe {
-    width: 100% !important;
-    max-width: 100% !important;
-  }
-
-  ::ng-deep .twitter-tweet-rendered {
-    margin: 0 !important;
+  ::ng-deep a {
+    color: var(--mat-sys-primary);
   }
 }
 

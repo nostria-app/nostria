@@ -1,3 +1,4 @@
+import { isMusicEmbedUrl } from '../utils/music-embed-url';
 import { effect, inject, signal, computed, Service } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { Router } from '@angular/router';
@@ -1802,7 +1803,8 @@ export class MediaPlayerService implements OnInitialized {
   private _spotifyUrlCache = new Map<string, SafeResourceUrl>();
 
   getTidalEmbedUrl = computed(() => {
-    return (embedUrl: string): SafeResourceUrl => {
+    return (embedUrl: string): SafeResourceUrl | undefined => {
+      if (!isMusicEmbedUrl(embedUrl)) return undefined;
       if (this._tidalUrlCache.has(embedUrl)) {
         return this._tidalUrlCache.get(embedUrl)!;
       }
@@ -1814,7 +1816,8 @@ export class MediaPlayerService implements OnInitialized {
   });
 
   getSpotifyEmbedUrl = computed(() => {
-    return (embedUrl: string): SafeResourceUrl => {
+    return (embedUrl: string): SafeResourceUrl | undefined => {
+      if (!isMusicEmbedUrl(embedUrl)) return undefined;
       if (this._spotifyUrlCache.has(embedUrl)) {
         return this._spotifyUrlCache.get(embedUrl)!;
       }

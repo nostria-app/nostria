@@ -1,4 +1,4 @@
-import { Component, inject, signal, computed, effect, ChangeDetectionStrategy, OnInit, OnDestroy, DestroyRef } from '@angular/core';
+import { Component, inject, signal, computed, effect, ChangeDetectionStrategy, OnInit, OnDestroy, linkedSignal, untracked } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -11,6 +11,7 @@ import { BRAINSTORM_TRUST_RELAY, LEGACY_BRAINSTORM_RELAYS, TrustProviderService,
 import { AccountStateService } from '../../../services/account-state.service';
 import { TrustService } from '../../../services/trust.service';
 import { BrainstormRequestInstance, BrainstormWotApiService } from '../../../services/brainstorm-wot-api.service';
+import { BrainstormCalculationService, brainstormErrorMessage } from './brainstorm-calculation.service';
 import type { Event as NostrEvent } from 'nostr-tools';
 
 interface TrustProviderTagViewModel {
@@ -48,16 +49,13 @@ interface CountValueGroupViewModel {
   host: { class: 'panel-with-sticky-header' },
 })
 export class TrustSettingsComponent implements OnInit, OnDestroy {
-  private readonly brainstormStatusPollIntervalMs = 15000;
-  private brainstormStatusPollTimer: ReturnType<typeof setInterval> | null = null;
-
+  private readonly calculation = inject(BrainstormCalculationService);
   trustProviderService = inject(TrustProviderService);
   private accountState = inject(AccountStateService);
   private panelActions = inject(PanelActionsService);
   private rightPanel = inject(RightPanelService);
   private trustService = inject(TrustService);
   private brainstormApi = inject(BrainstormWotApiService);
-  private destroyRef = inject(DestroyRef);
 
   /** Available scoring services */
   knownProviders = KNOWN_PROVIDERS;
@@ -72,32 +70,38 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
   });
 
   /** Trust rank refresh state */
-  refreshStatus = signal<'idle' | 'refreshing' | 'done'>('idle');
-  refreshTotal = signal(0);
-  refreshCompleted = signal(0);
+  readonly refreshStatus = this.calculation.refreshStatus;
+  readonly refreshTotal = this.calculation.refreshTotal;
+  readonly refreshCompleted = this.calculation.refreshCompleted;
   refreshProgress = computed(() => {
     const total = this.refreshTotal();
     if (total === 0) return 0;
     return Math.round((this.refreshCompleted() / total) * 100);
   });
-  private refreshAborted = false;
 
   /** Brainstorm API setup and calculation state */
-  brainstormStatusLoading = signal(false);
+  readonly brainstormStatusLoading = this.calculation.loading;
   brainstormActivateLoading = signal(false);
   brainstormRecalculateLoading = signal(false);
   brainstormConfigLoading = signal(false);
-  brainstormStatusChecked = signal(false);
-  brainstormStatus = signal<BrainstormRequestInstance | null>(null);
-  brainstormCountValueGroups = signal<CountValueGroupViewModel[]>([]);
-  brainstormError = signal<string | null>(null);
-  brainstormMessage = signal<string | null>(null);
+  readonly brainstormStatusChecked = this.calculation.checked;
+  readonly brainstormStatus = this.calculation.status;
+  readonly brainstormCountValueGroups = computed(() => {
+    const counts = this.brainstormStatus()?.count_values;
+    return counts ? this.parseCountValues(counts) : [];
+  });
+  private readonly actionError = signal<string | null>(null);
+  readonly brainstormError = computed(() => this.actionError() ?? this.calculation.error());
+  readonly brainstormMessage = linkedSignal<BrainstormRequestInstance | null, string | null>({
+    source: this.brainstormStatus,
+    computation: () => null,
+  });
   copyPasswordStatus = signal<'idle' | 'done' | 'error'>('idle');
   show10040Event = signal(false);
   event10040 = signal<NostrEvent | null>(null);
   event10040Tags = signal<TrustProviderTagViewModel[]>([]);
   copy10040Status = signal<'idle' | 'done' | 'error'>('idle');
-  private hasAutoLoadedStatus = false;
+  private statusLoadedFor = '';
 
   canRetryBrainstormActivation = computed(() => {
     return !this.brainstormActivateLoading()
@@ -122,44 +126,20 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
     return this.trustProviderService.isKnownProviderConfigured(provider);
   }
 
-  canRecalculate = computed(() => {
-    const status = (this.brainstormStatus()?.status || '').toLowerCase();
-    return this.isBrainstormActivated() && ['success', 'failed', 'failure', 'error'].includes(status);
-  });
-
-  hasFailedBrainstormCalculation = computed(() => {
-    const status = (this.brainstormStatus()?.status || '').toLowerCase();
-    return status === 'failed' || status === 'failure' || status === 'error';
-  });
-
-  hasCompletedBrainstormCalculation = computed(() => {
-    const status = (this.brainstormStatus()?.status || '').toLowerCase();
-    return ['success', 'failed', 'failure', 'error'].includes(status);
-  });
+  readonly hasFailedBrainstormCalculation = this.calculation.failed;
+  readonly hasCompletedBrainstormCalculation = this.calculation.completed;
+  readonly canRecalculate = computed(() => this.isBrainstormActivated() && this.hasCompletedBrainstormCalculation());
 
   constructor() {
     effect(() => {
-      const loaded = this.trustProviderService.loaded();
-      const activated = this.isBrainstormActivated();
-
-      if (!loaded || !activated || this.hasAutoLoadedStatus) {
+      const pubkey = this.accountState.pubkey();
+      if (!pubkey || !this.trustProviderService.loaded() || !this.isBrainstormActivated()
+        || this.brainstormActivateLoading() || this.statusLoadedFor === pubkey) {
         return;
       }
 
-      this.hasAutoLoadedStatus = true;
-      void this.checkBrainstormStatus();
-    });
-
-    effect(() => {
-      const activated = this.isBrainstormActivated();
-      const statusChecked = this.brainstormStatusChecked();
-      const completed = this.hasCompletedBrainstormCalculation();
-
-      if (activated && statusChecked && !completed) {
-        this.startBrainstormStatusPolling();
-      } else {
-        this.stopBrainstormStatusPolling();
-      }
+      this.statusLoadedFor = pubkey;
+      untracked(() => void this.checkBrainstormStatus());
     });
   }
 
@@ -174,13 +154,14 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
   });
 
   ngOnInit(): void {
+    this.calculation.setViewing(true);
     if (!this.rightPanel.hasContent()) {
       this.panelActions.setPageTitle($localize`:@@settings.trust.title:Trust`);
     }
   }
 
   ngOnDestroy(): void {
-    this.stopBrainstormStatusPolling();
+    this.calculation.setViewing(false);
 
     if (!this.rightPanel.hasContent()) {
       this.panelActions.clearPageTitle();
@@ -211,30 +192,22 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
   async activateProvider(_provider: KnownProvider): Promise<void> {
     const pubkey = this.accountState.pubkey();
     if (!pubkey) {
-      this.brainstormError.set($localize`:@@settings.trust.brainstorm.noAccount:No active account`);
+      this.actionError.set($localize`:@@settings.trust.brainstorm.noAccount:No active account`);
       return;
     }
 
+    this.statusLoadedFor = pubkey;
     this.brainstormActivateLoading.set(true);
-    this.brainstormError.set(null);
+    this.actionError.set(null);
     this.brainstormMessage.set(null);
 
     try {
       await this.configureBrainstorm(pubkey);
 
-      let processingResult: BrainstormRequestInstance | null = null;
-
-      try {
-        processingResult = await this.brainstormApi.startGraperank(pubkey);
-      } catch {
-        processingResult = await this.brainstormApi.getLatestGraperank(pubkey);
-      }
-
-      this.brainstormStatus.set(processingResult);
-      this.updateCountValuesFromStatus(processingResult);
-      this.brainstormStatusChecked.set(true);
+      if (this.accountState.pubkey() !== pubkey) return;
+      await this.calculation.start(pubkey, 'activation');
     } catch (error) {
-      this.brainstormError.set(this.errorToMessage(error));
+      this.actionError.set(brainstormErrorMessage(error));
     } finally {
       this.brainstormActivateLoading.set(false);
     }
@@ -243,7 +216,7 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
   async retryBrainstormActivation(): Promise<void> {
     const brainstormProvider = this.getBrainstormProvider();
     if (!brainstormProvider) {
-      this.brainstormError.set($localize`:@@settings.trust.brainstorm.providerMissing:Brainstorm provider is not available.`);
+      this.actionError.set($localize`:@@settings.trust.brainstorm.providerMissing:Brainstorm provider is not available.`);
       return;
     }
 
@@ -253,32 +226,15 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
   async checkBrainstormStatus(): Promise<void> {
     const pubkey = this.accountState.pubkey();
     if (!pubkey) {
-      this.brainstormError.set($localize`:@@settings.trust.brainstorm.noAccount:No active account`);
+      this.actionError.set($localize`:@@settings.trust.brainstorm.noAccount:No active account`);
       return;
     }
 
-    this.brainstormStatusLoading.set(true);
-    this.brainstormError.set(null);
+    this.actionError.set(null);
     this.brainstormMessage.set(null);
-
-    try {
-      const latest = await this.brainstormApi.getLatestGraperank(pubkey);
-      this.brainstormStatus.set(latest);
-      this.updateCountValuesFromStatus(latest);
-      this.brainstormStatusChecked.set(true);
-
-      try {
-        await this.brainstormApi.getSetup(pubkey);
-      } catch {
-      }
-
-      if (!latest) {
-        this.brainstormMessage.set($localize`:@@settings.trust.brainstorm.noRun:No calculation found yet.`);
-      }
-    } catch (error) {
-      this.brainstormError.set(this.errorToMessage(error));
-    } finally {
-      this.brainstormStatusLoading.set(false);
+    await this.calculation.check(pubkey);
+    if (this.brainstormStatusChecked() && !this.brainstormStatus() && !this.brainstormError()) {
+      this.brainstormMessage.set($localize`:@@settings.trust.brainstorm.noRun:No calculation found yet.`);
     }
   }
 
@@ -289,22 +245,19 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
 
     const pubkey = this.accountState.pubkey();
     if (!pubkey) {
-      this.brainstormError.set($localize`:@@settings.trust.brainstorm.noAccount:No active account`);
+      this.actionError.set($localize`:@@settings.trust.brainstorm.noAccount:No active account`);
       return;
     }
 
     this.brainstormRecalculateLoading.set(true);
-    this.brainstormError.set(null);
+    this.actionError.set(null);
     this.brainstormMessage.set(null);
 
     try {
-      const result = await this.brainstormApi.startGraperank(pubkey);
-      this.brainstormStatus.set(result);
-      this.updateCountValuesFromStatus(result);
-      this.brainstormStatusChecked.set(true);
+      await this.calculation.start(pubkey, 'recalculation');
       this.brainstormMessage.set($localize`:@@settings.trust.brainstorm.recalculateStarted:Recalculation started.`);
     } catch (error) {
-      this.brainstormError.set(this.errorToMessage(error));
+      this.actionError.set(brainstormErrorMessage(error));
     } finally {
       this.brainstormRecalculateLoading.set(false);
     }
@@ -331,12 +284,12 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
   async autoConfigureBrainstorm(): Promise<void> {
     const pubkey = this.accountState.pubkey();
     if (!pubkey) {
-      this.brainstormError.set($localize`:@@settings.trust.brainstorm.noAccount:No active account`);
+      this.actionError.set($localize`:@@settings.trust.brainstorm.noAccount:No active account`);
       return;
     }
 
     this.brainstormConfigLoading.set(true);
-    this.brainstormError.set(null);
+    this.actionError.set(null);
     this.brainstormMessage.set(null);
 
     try {
@@ -344,7 +297,7 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
 
       this.brainstormMessage.set($localize`:@@settings.trust.brainstorm.configFromApi:Brainstorm provider tags configured from API.`);
     } catch (error) {
-      this.brainstormError.set(this.errorToMessage(error));
+      this.actionError.set(brainstormErrorMessage(error));
     } finally {
       this.brainstormConfigLoading.set(false);
     }
@@ -382,37 +335,6 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
     }
 
     return parsedDate.toLocaleString();
-  }
-
-  private errorToMessage(error: unknown): string {
-    if (error instanceof Error && error.message) {
-      return error.message;
-    }
-
-    return $localize`:@@settings.trust.brainstorm.errorGeneric:Something went wrong while talking to Brainstorm.`;
-  }
-
-  private startBrainstormStatusPolling(): void {
-    if (this.brainstormStatusPollTimer) {
-      return;
-    }
-
-    this.brainstormStatusPollTimer = setInterval(() => {
-      if (this.brainstormStatusLoading()) {
-        return;
-      }
-
-      void this.checkBrainstormStatus();
-    }, this.brainstormStatusPollIntervalMs);
-  }
-
-  private stopBrainstormStatusPolling(): void {
-    if (!this.brainstormStatusPollTimer) {
-      return;
-    }
-
-    clearInterval(this.brainstormStatusPollTimer);
-    this.brainstormStatusPollTimer = null;
   }
 
   toggleShow10040Event(): void {
@@ -522,15 +444,6 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
     return 'neutral';
   }
 
-  private updateCountValuesFromStatus(status: BrainstormRequestInstance | null): void {
-    if (!status?.count_values) {
-      this.brainstormCountValueGroups.set([]);
-      return;
-    }
-
-    this.brainstormCountValueGroups.set(this.parseCountValues(status.count_values));
-  }
-
   private parseCountValues(raw: string): CountValueGroupViewModel[] {
     try {
       const parsed = JSON.parse(raw) as unknown;
@@ -573,31 +486,7 @@ export class TrustSettingsComponent implements OnInit, OnDestroy {
     return true;
   }
 
-  /** Refresh trust ranks for all followed accounts */
-  async refreshTrustRanks(): Promise<void> {
-    const pubkeys = this.accountState.followingList();
-    if (pubkeys.length === 0) return;
-
-    this.refreshAborted = false;
-    this.refreshStatus.set('refreshing');
-    this.refreshTotal.set(pubkeys.length);
-    this.refreshCompleted.set(0);
-
-    this.destroyRef.onDestroy(() => {
-      this.refreshAborted = true;
-    });
-
-    await this.trustService.preloadTrustRanks(pubkeys, {
-      forceRefresh: true,
-      chunkSize: 50,
-      shouldAbort: () => this.refreshAborted,
-      onProgress: (completed, total) => {
-        this.refreshTotal.set(total);
-        this.refreshCompleted.set(completed);
-      },
-    });
-
-    this.refreshStatus.set('done');
-    setTimeout(() => this.refreshStatus.set('idle'), 3000);
+  refreshTrustRanks(): Promise<void> {
+    return this.calculation.refreshTrustRanks();
   }
 }

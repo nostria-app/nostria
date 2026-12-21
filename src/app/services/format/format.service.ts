@@ -1,6 +1,6 @@
 import { inject, Service } from '@angular/core';
 import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
-import DOMPurify from 'dompurify';
+import { sanitizeRichHtml } from './sanitize-rich-html';
 import { marked } from 'marked';
 import { nip19, type Event } from 'nostr-tools';
 import type { Filter } from 'nostr-tools';
@@ -25,19 +25,6 @@ export class FormatService {
   private dataService = inject(DataService);
   private relayPool = inject(RelayPoolService);
   private userRelaysService = inject(UserRelaysService);
-
-  /**
-   * DOMPurify URI regex that extends the default allowlist with `blob:`
-   * so locally-generated object URLs (e.g. draft images pasted into the
-   * article editor) render in markdown previews. `blob:` URLs are
-   * device-local and cannot leak data cross-origin.
-   */
-  private static readonly SANITIZE_URI_REGEXP =
-    /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
-
-  private static readonly SANITIZE_CONFIG = {
-    ALLOWED_URI_REGEXP: FormatService.SANITIZE_URI_REGEXP,
-  } as const;
 
   /**
    * Escape HTML special characters to prevent XSS.
@@ -916,14 +903,14 @@ export class FormatService {
       htmlContent = await this.replaceNostrTokensOutsideLinks(htmlContent);
 
       // Now sanitize the resulting HTML to remove any malicious content
-      const sanitizedHtmlContent = DOMPurify.sanitize(htmlContent, FormatService.SANITIZE_CONFIG) as unknown as string;
+      const sanitizedHtmlContent = sanitizeRichHtml(htmlContent);
 
       // Set the sanitized HTML content
       return this.sanitizer.bypassSecurityTrustHtml(sanitizedHtmlContent);
     } catch (error) {
       this.logger.error('Error parsing markdown:', error);
       // Fallback to plain text
-      const sanitizedHtmlContent = DOMPurify.sanitize(this.normalizeRenderedContent(rawMarkdown).replace(/\n/g, '<br>'), FormatService.SANITIZE_CONFIG) as unknown as string;
+      const sanitizedHtmlContent = sanitizeRichHtml(this.normalizeRenderedContent(rawMarkdown).replace(/\n/g, '<br>'));
       return this.sanitizer.bypassSecurityTrustHtml(sanitizedHtmlContent);
     }
   }
@@ -932,8 +919,8 @@ export class FormatService {
    * Replace Nostr tokens only outside <a> tags in HTML
    */
   private async replaceNostrTokensOutsideLinks(html: string): Promise<string> {
-    // Use a <div> element to parse HTML and walk the DOM tree
-    const container = document.createElement('div');
+    // Keep markup inert until the final sanitization pass.
+    const container = document.createElement('template');
     container.innerHTML = html;
 
     const promises: Promise<void>[] = [];
@@ -962,7 +949,7 @@ export class FormatService {
         }
       }
     };
-    walk(container, false);
+    for (const child of Array.from(container.content.childNodes)) walk(child, false);
     await Promise.all(promises);
     return container.innerHTML;
   }
@@ -993,7 +980,7 @@ export class FormatService {
           });
 
           const htmlContent = marked.parse(content) as string;
-          const sanitizedHtmlContent = DOMPurify.sanitize(htmlContent, FormatService.SANITIZE_CONFIG) as unknown as string;
+          const sanitizedHtmlContent = sanitizeRichHtml(htmlContent);
           const safeHtml = this.sanitizer.bypassSecurityTrustHtml(sanitizedHtmlContent);
 
           if (onUpdate) {
@@ -1039,12 +1026,12 @@ export class FormatService {
       });
 
       const htmlContent = marked.parse(urlsToMarkdownLinks(initialResolvedContent)) as string;
-      const sanitizedHtmlContent = DOMPurify.sanitize(htmlContent, FormatService.SANITIZE_CONFIG) as unknown as string;
+      const sanitizedHtmlContent = sanitizeRichHtml(htmlContent);
 
       return this.sanitizer.bypassSecurityTrustHtml(sanitizedHtmlContent);
     } catch (error) {
       this.logger.error('Error parsing markdown:', error);
-      const sanitizedHtmlContent = DOMPurify.sanitize(this.normalizeRenderedContent(rawMarkdown).replace(/\n/g, '<br>'), FormatService.SANITIZE_CONFIG) as unknown as string;
+      const sanitizedHtmlContent = sanitizeRichHtml(this.normalizeRenderedContent(rawMarkdown).replace(/\n/g, '<br>'));
       return this.sanitizer.bypassSecurityTrustHtml(sanitizedHtmlContent);
     }
   }

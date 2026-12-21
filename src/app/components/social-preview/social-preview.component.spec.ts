@@ -338,10 +338,25 @@ describe('SocialPreviewComponent', () => {
     const embedHost = fixture.nativeElement.querySelector('.x-embed-host');
 
     expect(xPreview).toBeTruthy();
-    expect(embedHost.innerHTML).toContain('twitter-tweet');
+    expect(embedHost.querySelector('blockquote')?.textContent).toBe('Hello from X');
     expect(fixture.nativeElement.querySelector('.compact-preview')).toBeNull();
     expect(fixture.nativeElement.textContent).not.toContain('Open post');
     expect(fixture.nativeElement.textContent).not.toContain('TWITTER');
+  });
+
+  it('renders only static quote markup and HTTPS links without a widget script', async () => {
+    fixture.componentRef.setInput('previewData', {
+      url: 'https://x.com/user/status/1234567890', previewType: 'x-post',
+      embedHtml: '<blockquote><p style="position:fixed">Hello</p><form><input></form>' +
+        '<iframe></iframe><a href="https://example.org/">source</a></blockquote>',
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const host = fixture.nativeElement.querySelector('.x-embed-host');
+    expect(host.querySelector('p').textContent).toBe('Hello');
+    expect(host.querySelector('a').href).toBe('https://example.org/');
+    expect(host.querySelector('[style], iframe, form, input, script')).toBeNull();
+    expect(document.querySelector('script[data-x-widgets]')).toBeNull();
   });
 
   it('should reload X embeds when the app theme changes', async () => {

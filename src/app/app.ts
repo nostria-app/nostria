@@ -43,6 +43,7 @@ import { NPubPipe } from './pipes/npub.pipe';
 import { AgoPipe } from './pipes/ago.pipe';
 import { MatBadgeModule } from '@angular/material/badge';
 import { nip19, kinds } from 'nostr-tools';
+import { countActivityRows } from './utils/follow-notifications';
 import { NotificationService } from './services/notification.service';
 import { ContentNotificationService } from './services/content-notification.service';
 import { MatBottomSheet, MatBottomSheetModule } from '@angular/material/bottom-sheet';
@@ -481,7 +482,7 @@ export class App implements OnInit, OnDestroy {
     const clearedAt = pubkey ? this.accountLocalState.getNotificationClearedAt(pubkey) : 0;
     const spamIds = this.notificationService.likelySpamIds();
 
-    return this.notificationService
+    const unread = this.notificationService
       .notifications()
       .filter(
         notification =>
@@ -489,7 +490,8 @@ export class App implements OnInit, OnDestroy {
           !spamIds.has(notification.id) &&
           this.contentNotificationTypes.includes(notification.type) &&
           (clearedAt <= 0 || Math.floor(notification.timestamp / 1000) > clearedAt)
-      ).length;
+      );
+    return countActivityRows(unread);
   });
 
   /**

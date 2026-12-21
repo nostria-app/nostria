@@ -178,25 +178,24 @@ interface DecryptedPreviewState {
       } @else if (part.type === 'tidal') {
         <div class="tidal-container">
           @if (part.processedUrl) {
-          <iframe [src]="part.processedUrl" frameborder="0"
-            allow="encrypted-media; clipboard-write" title="Tidal music embed"
-            sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+          <iframe sandbox="allow-scripts allow-same-origin allow-presentation" [src]="part.processedUrl" frameborder="0"
+            allow="encrypted-media" title="Tidal music embed"
             loading="lazy"></iframe>
           }
         </div>
       } @else if (part.type === 'spotify') {
         <div class="spotify-container">
           @if (part.processedUrl) {
-          <iframe [src]="part.processedUrl" frameborder="0"
-            allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+          <iframe sandbox="allow-scripts allow-same-origin allow-presentation" [src]="part.processedUrl" frameborder="0"
+            allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
             loading="lazy" title="Spotify music embed"></iframe>
           }
         </div>
       } @else if (part.type === 'youtube') {
         <div class="youtube-container">
           @if (part.processedUrl) {
-          <iframe [src]="part.processedUrl" frameborder="0"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          <iframe sandbox="allow-scripts allow-same-origin allow-presentation" [src]="part.processedUrl" frameborder="0"
+            allow="autoplay; encrypted-media; picture-in-picture"
             referrerpolicy="strict-origin-when-cross-origin" allowfullscreen loading="lazy"
             title="YouTube video embed"></iframe>
           }

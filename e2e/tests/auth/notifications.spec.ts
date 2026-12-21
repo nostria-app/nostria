@@ -10,26 +10,31 @@ import { TestAuthHelper } from '../../helpers/auth';
 import { test, expect } from '../../fixtures';
 import { APP_ROUTES } from '../../fixtures/test-data';
 
+async function mockNotificationAccount(page: Parameters<TestAuthHelper['injectAuth']>[0]) {
+  const key = generateSecretKey();
+  await new TestAuthHelper(nip19.nsecEncode(key)).injectAuth(page);
+  const relays = finalizeEvent({
+    kind: 10002, created_at: Math.floor(Date.now() / 1000), content: '',
+    tags: [['r', 'wss://relay.test']],
+  }, key);
+  await page.routeWebSocket(/^wss:\/\//, socket => {
+    socket.onMessage(message => {
+      const frame = JSON.parse(message.toString());
+      if (frame[0] !== 'REQ') return;
+      if (matchFilters(frame.slice(2), relays)) {
+        socket.send(JSON.stringify(['EVENT', frame[1], relays]));
+      }
+      socket.send(JSON.stringify(['EOSE', frame[1]]));
+    });
+  });
+  return relays.pubkey;
+}
+
 test.describe('Notifications @auth', () => {
   test('reclassifies saved replies on startup without receiving new notes', async ({
     authenticatedPage: page, waitForNostrReady: waitForAppReady, saveConsoleLogs,
   }) => {
-    const key = generateSecretKey();
-    await new TestAuthHelper(nip19.nsecEncode(key)).injectAuth(page);
-    const relays = finalizeEvent({
-      kind: 10002, created_at: Math.floor(Date.now() / 1000), content: '',
-      tags: [['r', 'wss://relay.test']],
-    }, key);
-    await page.routeWebSocket(/^wss:\/\//, socket => {
-      socket.onMessage(message => {
-        const frame = JSON.parse(message.toString());
-        if (frame[0] !== 'REQ') return;
-        if (matchFilters(frame.slice(2), relays)) {
-          socket.send(JSON.stringify(['EVENT', frame[1], relays]));
-        }
-        socket.send(JSON.stringify(['EOSE', frame[1]]));
-      });
-    });
+    const pubkey = await mockNotificationAccount(page);
     await page.goto(APP_ROUTES.authenticated.notifications);
     await waitForAppReady();
 
@@ -63,7 +68,7 @@ test.describe('Notifications @auth', () => {
         tx.onabort = () => reject(tx.error);
       });
       db.close();
-    }, relays.pubkey);
+    }, pubkey);
 
     await page.reload();
     await waitForAppReady();
@@ -77,6 +82,61 @@ test.describe('Notifications @auth', () => {
     await page.getByRole('menuitem', { name: /Likely spam/ }).click();
     await expect(rows.filter({ hasText: 'eligible for the distribution' })).toHaveCount(3);
     await saveConsoleLogs('notifications-saved-spam');
+  });
+
+  test('groups incoming follows and marks the whole row read', async ({
+    authenticatedPage: page, waitForNostrReady: waitForAppReady, saveConsoleLogs,
+  }, testInfo) => {
+    const pubkey = await mockNotificationAccount(page);
+    await page.goto(APP_ROUTES.authenticated.notifications);
+    await waitForAppReady();
+    await page.evaluate(async pubkey => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('nostria-account-' + pubkey);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const tx = db.transaction('notifications', 'readwrite');
+      for (let i = 1; i <= 9; i++) {
+        tx.objectStore('notifications').put({
+          id: 'content-newfollower-' + i, type: 'newfollower', title: 'New follower',
+          authorPubkey: String(i).repeat(64), recipientPubkey: pubkey, read: false,
+          timestamp: Date.now() - i * 1000,
+        });
+      }
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+      db.close();
+    }, pubkey);
+
+    const row = page.locator('.notification-item[data-notification-type="newfollower"]');
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(value => localStorage.setItem('nostria-theme', value), theme);
+      await page.reload();
+      await waitForAppReady();
+      await expect(row).toHaveCount(1);
+      await expect(row).toContainText('and 8 others followed you');
+      const avatars = row.locator('.follow-avatars app-user-profile');
+      await expect(avatars).toHaveCount(3);
+      const box = await avatars.first().boundingBox();
+      expect(box?.width).toBeGreaterThan(20);
+      expect(box?.width).toBeCloseTo(box?.height ?? 0, 0);
+      await expect(page.locator('.notifications-page .notification-badge')).toHaveText('1');
+      await row.screenshot({ path: testInfo.outputPath('follows-' + theme + '.png') });
+    }
+    if (await row.locator('.mark-read-btn').isVisible()) {
+      await row.locator('.mark-read-btn').click();
+    } else {
+      await row.locator('.notification-actions button:visible').first().click();
+      await page.getByRole('menuitem', { name: 'Mark as Read' }).click();
+    }
+    await expect(row).toHaveClass(/read/);
+    await page.reload();
+    await waitForAppReady();
+    await expect(row).toHaveClass(/read/);
+    await saveConsoleLogs('notifications-grouped-follows');
   });
 
   test('should load notifications page', async ({ authenticatedPage, waitForNostrReady, saveConsoleLogs }) => {

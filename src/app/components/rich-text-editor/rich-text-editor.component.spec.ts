@@ -136,6 +136,13 @@ describe('RichTextEditorComponent', () => {
       expect(component.markdownContent()).toBe('# Test');
     });
 
+    it('keeps formatting but strips active markup before showing a draft', async () => {
+      component.setContent('**Hello**\n\n<form><input></form><iframe></iframe><style></style>');
+      const editor = fixture.nativeElement.querySelector('.rich-text-content');
+      await vi.waitFor(() => expect(editor.querySelector('strong')?.textContent).toBe('Hello'));
+      expect(editor.querySelector('form, input, iframe, style')).toBeNull();
+    });
+
     it('should handle empty content', () => {
       component.setContent('');
       expect(component.markdownContent()).toBe('');

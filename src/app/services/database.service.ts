@@ -3749,6 +3749,23 @@ export class DatabaseService {
     });
   }
 
+  /** Commit a visible follow group atomically, including on WebKit during navigation. */
+  async updateFollowNotifications(notifications: Notification[], action: 'read' | 'remove'): Promise<void> {
+    const db = this.getAccountDb();
+    if (!db) return;
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORES.NOTIFICATIONS, 'readwrite');
+      const store = tx.objectStore(STORES.NOTIFICATIONS);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      for (const notification of notifications) {
+        if (action === 'remove') store.delete(notification.id);
+        else store.put({ ...notification, read: true });
+      }
+    });
+  }
+
   /**
    * Delete a notification by ID
    */

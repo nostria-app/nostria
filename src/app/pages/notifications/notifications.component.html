@@ -312,7 +312,14 @@
               class="notification-avatar-wrapper"
               (click)="viewAuthorProfile(notification); $event.stopPropagation()"
             >
-              @if (getAuthorPubkey(notification)) {
+              @if (notification.follows && notification.follows.count > 1) {
+                <div class="follow-avatars" (click)="$event.stopPropagation()">
+                  @for (follow of notification.follows.avatars; track follow.authorPubkey) {
+                    <app-user-profile [pubkey]="follow.authorPubkey" view="avatar"
+                      [prefetchedProfile]="getPrefetchedProfile(follow)" />
+                  }
+                </div>
+              } @else if (getAuthorPubkey(notification)) {
                 <app-user-profile
                   [pubkey]="getAuthorPubkey(notification)!"
                   [view]="'small'"
@@ -337,7 +344,9 @@
               [attr.role]="getEventId(notification) ? 'button' : null"
             >
               <div class="notification-header">
-                @if (getAuthorPubkey(notification)) {
+                @if (notification.follows) {
+                  <span class="follow-title">{{ getFollowTitle(notification) }}</span>
+                } @else if (getAuthorPubkey(notification)) {
                   <span
                     class="notification-author-name"
                     (click)="viewAuthorProfile(notification); $event.stopPropagation()"
@@ -345,22 +354,24 @@
                     {{ getNotificationAuthorDisplayName(notification) }}
                   </span>
                 }
-                <span class="notification-title">
-                  @if (getCustomEmojiTitleSegments(notification); as customEmojiTitle) {
-                    <span>{{ customEmojiTitle.prefix }}</span>
-                    <img
-                      [src]="getCustomEmojiUrl(notification)!"
-                      [attr.alt]="getCustomEmojiAlt(notification)"
-                      [attr.title]="getCustomEmojiAlt(notification)"
-                      class="notification-custom-emoji"
-                    />
-                    @if (customEmojiTitle.suffix) {
-                      <span>{{ customEmojiTitle.suffix }}</span>
+                @if (!notification.follows) {
+                  <span class="notification-title">
+                    @if (getCustomEmojiTitleSegments(notification); as customEmojiTitle) {
+                      <span>{{ customEmojiTitle.prefix }}</span>
+                      <img
+                        [src]="getCustomEmojiUrl(notification)!"
+                        [attr.alt]="getCustomEmojiAlt(notification)"
+                        [attr.title]="getCustomEmojiAlt(notification)"
+                        class="notification-custom-emoji"
+                      />
+                      @if (customEmojiTitle.suffix) {
+                        <span>{{ customEmojiTitle.suffix }}</span>
+                      }
+                    } @else {
+                      {{ getFormattedNotificationTitle(notification) }}
                     }
-                  } @else {
-                    {{ getFormattedNotificationTitle(notification) }}
-                  }
-                </span>
+                  </span>
+                }
               </div>
 
               @if (getDisplayNotificationMessage(notification) && notification.type !== 'zap') {
@@ -396,7 +407,7 @@
               @if (!notification.read) {
                 <button
                   mat-icon-button
-                  (click)="markAsRead(notification.id); $event.stopPropagation()"
+                  (click)="markAsRead(notification); $event.stopPropagation()"
                   matTooltip="Mark as read"
                   i18n-matTooltip="@@notifications.mark-read.tooltip"
                   class="action-icon-button mark-read-btn"
@@ -426,13 +437,13 @@
                     <button
                       mat-menu-item
                       class="menu-mark-read-btn"
-                      (click)="markAsRead(notification.id)"
+                      (click)="markAsRead(notification)"
                     >
                       <mat-icon>check</mat-icon>
                       <span i18n="@@notifications.mark-read.menu">Mark as Read</span>
                     </button>
                   }
-                  <button mat-menu-item (click)="removeNotification(notification.id)">
+                  <button mat-menu-item (click)="removeNotification(notification)">
                     <mat-icon>close</mat-icon>
                     <span i18n="@@notifications.remove">Remove</span>
                   </button>

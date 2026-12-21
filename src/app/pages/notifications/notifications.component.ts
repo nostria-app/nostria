@@ -27,6 +27,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { ActivityRow, countActivityRows, groupFollowNotifications } from '../../utils/follow-notifications';
 import { NotificationService } from '../../services/notification.service';
 import {
   NotificationType,
@@ -268,7 +269,7 @@ export class NotificationsComponent implements OnInit, OnDestroy {
 
       // Use untracked to avoid circular dependency with prefetchedProfiles
       untracked(() => {
-        this.batchPreloadProfiles(notifications as ContentNotification[]);
+        this.batchPreloadProfiles(notifications);
       });
     });
 
@@ -322,7 +323,8 @@ export class NotificationsComponent implements OnInit, OnDestroy {
   private notificationsForPreload = computed(() => {
     const notifications = this.contentNotifications();
     const start = Math.min(this.preloadStartIndex(), Math.max(0, notifications.length - 1));
-    return notifications.slice(start, start + this.PRELOAD_NOTIFICATION_LIMIT);
+    return notifications.slice(start, start + this.PRELOAD_NOTIFICATION_LIMIT)
+      .flatMap(row => row.follows?.avatars ?? (this.isContentNotificationWithData(row) ? [row] : []));
   });
 
   private notificationsForTrustPreload = computed(() => {
@@ -515,7 +517,7 @@ export class NotificationsComponent implements OnInit, OnDestroy {
       .sort((a, b) => b.timestamp - a.timestamp);
   });
 
-  contentNotifications = computed(() => {
+  private readonly filteredNotifications = computed(() => {
     const reviewSpam = this.view() === 'spam';
     const spamIds = this.likelySpamIds();
     const filters = this.notificationFilters();
@@ -592,6 +594,16 @@ export class NotificationsComponent implements OnInit, OnDestroy {
       .sort((a, b) => b.timestamp - a.timestamp);
   });
 
+  readonly contentNotifications = computed(() => groupFollowNotifications(this.filteredNotifications()));
+
+  getFollowTitle(row: ActivityRow): string {
+    const name = this.getNotificationAuthorDisplayName(row);
+    const count = row.follows?.count ?? 1;
+    if (count === 1) return $localize`:@@notifications.follow.single:${name}:name: followed you`;
+    if (count === 2) return $localize`:@@notifications.follow.pair:${name}:name: and one other followed you`;
+    return $localize`:@@notifications.follow.group:${name}:name: and ${count - 1}:count: others followed you`;
+  }
+
   private passesWotRankFilter(
     rank: number | null | undefined,
     level: WotFilterLevel,
@@ -624,10 +636,10 @@ export class NotificationsComponent implements OnInit, OnDestroy {
   // Count unread content notifications
   newNotificationCount = computed(() => {
     if (this.view() === 'spam') return 0;
-    const contentNotifs = this.contentNotifications();
+    const contentNotifs = this.filteredNotifications();
     const clearedAt = this.clearedAtTimestamp();
-    return contentNotifs.filter((n) => !n.read && this.isNewerThanReadWatermark(n, clearedAt))
-      .length;
+    const unread = contentNotifs.filter(n => !n.read && this.isNewerThanReadWatermark(n, clearedAt));
+    return countActivityRows(unread);
   });
 
   async ngOnInit(): Promise<void> {
@@ -937,16 +949,20 @@ export class NotificationsComponent implements OnInit, OnDestroy {
     await this.refreshNotifications();
   }
 
-  removeNotification(id: string): void {
-    this.notificationService.removeNotification(id);
+  removeNotification(row: string | ActivityRow): void {
+    if (typeof row !== 'string' && row.follows) {
+      void this.notificationService.updateFollowGroup(row.follows.events, 'remove');
+      return;
+    }
+    this.notificationService.removeNotification(typeof row === 'string' ? row : row.id);
   }
 
   markAsNotSpam(id: string): void {
     this.notificationService.markAsNotSpam(id);
   }
 
-  markAsRead(id: string): void {
-    const notification = this.notifications().find((n) => n.id === id);
+  markAsRead(row: string | ActivityRow): void {
+    const notification = typeof row === 'string' ? this.notifications().find(n => n.id === row) : row;
     if (
       notification &&
       !notification.read &&
@@ -962,13 +978,17 @@ export class NotificationsComponent implements OnInit, OnDestroy {
       }
     }
 
-    this.notificationService.markAsRead(id);
+    if (typeof row !== 'string' && row.follows) {
+      if (!row.read) void this.notificationService.updateFollowGroup(row.follows.events, 'read');
+      return;
+    }
+    this.notificationService.markAsRead(typeof row === 'string' ? row : row.id);
   }
 
   markAllAsRead(): void {
     for (const notification of this.notifications()) {
       if (!notification.read) {
-        this.markAsRead(notification.id);
+        this.markAsRead(notification);
       }
     }
 
@@ -1051,11 +1071,11 @@ export class NotificationsComponent implements OnInit, OnDestroy {
   /**
    * Navigate to the author's profile page
    */
-  viewAuthorProfile(notification: Notification): void {
+  viewAuthorProfile(notification: ActivityRow): void {
     const contentNotif = notification as ContentNotification;
     if (contentNotif.authorPubkey) {
       // Mark notification as read
-      this.markAsRead(notification.id);
+      this.markAsRead(notification);
       this.layout.openProfile(contentNotif.authorPubkey);
     }
   }
@@ -1063,20 +1083,21 @@ export class NotificationsComponent implements OnInit, OnDestroy {
   /**
    * Navigate to the event details page
    */
-  async viewEvent(notification: Notification): Promise<void> {
+  async viewEvent(notification: ActivityRow): Promise<void> {
     const contentNotif = notification as ContentNotification;
 
     // Mark notification as read
-    this.markAsRead(notification.id);
+    this.markAsRead(notification);
 
     // For new follower notifications, navigate to the follower's profile
-    if (contentNotif.type === NotificationType.NEW_FOLLOWER && contentNotif.authorPubkey) {
+    if (contentNotif.type === NotificationType.NEW_FOLLOWER && contentNotif.authorPubkey
+      && (notification.follows?.count ?? 1) === 1) {
       this.layout.openProfile(contentNotif.authorPubkey);
       return;
     }
 
     // For follower summary notifications, navigate to current user's followers page
-    if (contentNotif.type === NotificationType.FOLLOWER_SUMMARY) {
+    if (contentNotif.type === NotificationType.FOLLOWER_SUMMARY || notification.follows) {
       const currentPubkey = this.accountState.pubkey();
       if (currentPubkey) {
         this.layout.openFollowersPage(currentPubkey);
@@ -1492,8 +1513,8 @@ export class NotificationsComponent implements OnInit, OnDestroy {
   /**
    * Copy notification event data to clipboard for debugging
    */
-  copyNotificationData(notification: Notification): void {
-    const data = JSON.stringify(notification, null, 2);
+  copyNotificationData(notification: ActivityRow): void {
+    const data = JSON.stringify(notification.follows?.events ?? notification, null, 2);
     this.clipboard.copy(data);
     this.snackBar.open(
       $localize`:@@notifications.copy-event-data.success:Notification data copied to clipboard`,
@@ -1554,7 +1575,7 @@ export class NotificationsComponent implements OnInit, OnDestroy {
 
     try {
       // Get the paging window end (cursor). If unset, start from current oldest notification.
-      const notifications = this.contentNotifications();
+      const notifications = this.filteredNotifications();
       const currentOldest =
         notifications.length > 0 ? Math.min(...notifications.map((n) => n.timestamp)) : Date.now();
 
@@ -1571,7 +1592,7 @@ export class NotificationsComponent implements OnInit, OnDestroy {
       await this.contentNotificationService.checkForOlderNotifications(windowStart, windowEnd);
 
       // Check if we got any new notifications
-      const countAfter = this.contentNotifications().length;
+      const countAfter = this.filteredNotifications().length;
       if (countAfter === countBefore) {
         // No new notifications in this window; continue paging until several consecutive empty windows
         const emptyWindows = this.consecutiveEmptyLoads() + 1;

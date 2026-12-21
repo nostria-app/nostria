@@ -632,6 +632,22 @@ export class NotificationService implements OnDestroy {
     return id;
   }
 
+  async updateFollowGroup(events: ContentNotification[], action: 'read' | 'remove'): Promise<void> {
+    const pubkey = this.accountState.pubkey();
+    const ids = new Set(events.map(event => event.id));
+    try {
+      await this.database.updateFollowNotifications(events, action);
+    } catch (error) {
+      this.logger.error('Failed to update follow notifications', error);
+      return;
+    }
+
+    if (this.accountState.pubkey() !== pubkey) return;
+    this._notifications.update(current => action === 'remove'
+      ? current.filter(n => !ids.has(n.id))
+      : this.clampNotifications(current.map(n => ids.has(n.id) ? { ...n, read: true } : n)));
+  }
+
   /**
    * Mark a notification as read
    */

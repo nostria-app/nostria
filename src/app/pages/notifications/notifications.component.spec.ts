@@ -34,6 +34,7 @@ describe('NotificationsComponent', () => {
     markAsRead: Mock;
     clearNotifications: Mock;
     removeNotification: Mock;
+    updateFollowGroup: Mock;
     updateRelayPromiseStatus: Mock;
     retryFailedRelays: Mock;
   };
@@ -77,6 +78,7 @@ describe('NotificationsComponent', () => {
       markAsRead: vi.fn(),
       clearNotifications: vi.fn(),
       removeNotification: vi.fn(),
+      updateFollowGroup: vi.fn(),
       updateRelayPromiseStatus: vi.fn().mockResolvedValue(undefined),
       retryFailedRelays: vi.fn().mockResolvedValue(undefined),
     };
@@ -113,6 +115,7 @@ describe('NotificationsComponent', () => {
     };
     const mockLayout = {
       openProfile: vi.fn(),
+      openFollowersPage: vi.fn(),
       openGenericEvent: vi.fn(),
       openArticle: vi.fn(),
       openZapDetail: vi.fn(),
@@ -481,6 +484,61 @@ describe('NotificationsComponent', () => {
         'wss://relay.damus.io/',
         'success',
       );
+    });
+  });
+
+  describe('follow groups', () => {
+    function follow(id: string, timestamp: number, read = false): ContentNotification {
+      return {
+        ...createMockNotification({ id, timestamp, read, type: NotificationType.NEW_FOLLOWER }),
+        authorPubkey: id.repeat(64),
+      };
+    }
+
+    it('groups distinct followers at the newest follow and applies actions to the visible events', async () => {
+      const events = Array.from({ length: 9 }, (_, i) => follow(String(i + 1), 100 - i, i === 0));
+      const duplicate = { ...events[0], id: 'duplicate', timestamp: 10 };
+      vi.spyOn(TestBed.inject(DataService), 'getCachedProfile').mockReturnValue({
+        data: { display_name: 'Boka' },
+        event: { id: 'profile', kind: 0, created_at: 100, content: '', tags: [], pubkey: events[0].authorPubkey, sig: '' },
+      });
+      mockNotificationService.notifications.set([
+        duplicate, createMockNotification({ timestamp: 95, read: true }), ...events,
+      ]);
+
+      const rows = component.contentNotifications();
+      expect(rows).toHaveLength(2);
+      expect(rows[0].follows?.avatars).toEqual(events.slice(0, 3));
+      expect(component.getFollowTitle(rows[0])).toBe('Boka and 8 others followed you');
+      expect(rows[0].read).toBe(false);
+      expect(component.newNotificationCount()).toBe(1);
+      await component.viewEvent(rows[0]);
+      expect(TestBed.inject(LayoutService).openFollowersPage).toHaveBeenCalledWith('test-pubkey');
+      expect(mockNotificationService.updateFollowGroup).toHaveBeenCalledWith([...events, duplicate], 'read');
+
+      component.showUnreadOnly.set(true);
+      const unread = component.contentNotifications()[0];
+      expect(unread.follows?.count).toBe(8);
+      component.removeNotification(unread);
+      expect(mockNotificationService.updateFollowGroup).toHaveBeenCalledWith(events.slice(1), 'remove');
+    });
+
+    it('applies Low before grouping and keeps a lone follow linked to its profile', async () => {
+      const events = [follow('1', 30), follow('2', 20), follow('3', 10)];
+      const service = TestBed.inject(TrustService);
+      vi.mocked(service.isEnabled).mockReturnValue(true);
+      vi.mocked(service.fetchMetricsBatch).mockResolvedValue(
+        new Map(events.map((event, rank) => [event.authorPubkey, { rank }])),
+      );
+      mockNotificationService.notifications.set(events);
+      component.wotFilterLevel.set('low');
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const rows = component.contentNotifications();
+      expect(rows).toHaveLength(1);
+      expect(rows[0].follows?.avatars).toEqual([events[2]]);
+      await component.viewEvent(rows[0]);
+      expect(TestBed.inject(LayoutService).openProfile).toHaveBeenCalledWith(events[2].authorPubkey);
     });
   });
 

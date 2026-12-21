@@ -1,6 +1,4 @@
-import { DOCUMENT, isPlatformBrowser } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, PLATFORM_ID, computed, effect, inject, input, signal, viewChild } from '@angular/core';
-import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import DOMPurify from 'dompurify';
 import { OpenGraphData, OpenGraphService } from '../../services/opengraph.service';
 import { MatCardModule } from '@angular/material/card';
@@ -17,15 +15,8 @@ import { isXStatusUrl } from '../../utils/url-cleaner';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class SocialPreviewComponent {
-  private static widgetsScriptPromise: Promise<void> | null = null;
-  private xEmbedRenderToken = 0;
-
   openGraphService = inject(OpenGraphService);
   private themeService = inject(ThemeService);
-  private sanitizer = inject(DomSanitizer);
-  private document = inject(DOCUMENT);
-  private isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
-  private xEmbedHost = viewChild<ElementRef<HTMLElement>>('xEmbedHost');
 
   /** When true, renders a smaller preview with thumbnail + title + URL only (no description). */
   compact = input<boolean>(false);
@@ -46,7 +37,7 @@ export class SocialPreviewComponent {
   url = input<string>('');
   previewData = input<OpenGraphData | null>(null);
   preview = signal<OpenGraphData>({ url: '', loading: false, error: false });
-  safeEmbedHtml = signal<SafeHtml | null>(null);
+  safeEmbedHtml = signal<string | null>(null);
 
   constructor() {
     effect(() => {
@@ -64,21 +55,6 @@ export class SocialPreviewComponent {
       }
 
       void this.loadSocialPreview(url);
-    });
-
-    effect(() => {
-      const preview = this.preview();
-      const embedHost = this.xEmbedHost()?.nativeElement;
-
-      if (!this.isBrowser || preview.previewType !== 'x-post' || !preview.embedHtml || !embedHost) {
-        return;
-      }
-
-      const renderToken = ++this.xEmbedRenderToken;
-
-      queueMicrotask(() => {
-        void this.renderXEmbed(renderToken);
-      });
     });
   }
 
@@ -107,94 +83,15 @@ export class SocialPreviewComponent {
     }
   }
 
-  private buildSafeEmbedHtml(embedHtml?: string): SafeHtml | null {
-    if (!embedHtml) {
-      return null;
-    }
+  private buildSafeEmbedHtml(embedHtml?: string): string | null {
+    if (!embedHtml || !DOMPurify.isSupported) return null;
 
-    const sanitizedHtml = DOMPurify.sanitize(embedHtml, {
-      ADD_ATTR: ['data-dnt', 'data-theme', 'dir'],
+    // Show the quote without running a third-party widget in Nostria's origin.
+    return DOMPurify.sanitize(embedHtml, {
+      ALLOWED_TAGS: ['blockquote', 'p', 'br', 'a', 'span'],
+      ALLOWED_ATTR: ['dir', 'lang', 'href'],
+      ALLOWED_URI_REGEXP: /^https:\/\//i,
+      ALLOW_DATA_ATTR: false,
     });
-
-    return this.sanitizer.bypassSecurityTrustHtml(sanitizedHtml);
-  }
-
-  private async renderXEmbed(renderToken: number): Promise<void> {
-    try {
-      const embedHost = this.xEmbedHost()?.nativeElement;
-      if (!embedHost || !embedHost.isConnected || renderToken !== this.xEmbedRenderToken) {
-        return;
-      }
-
-      if (!embedHost.querySelector('blockquote.twitter-tweet')) {
-        return;
-      }
-
-      await this.ensureWidgetsScript();
-
-      const currentEmbedHost = this.xEmbedHost()?.nativeElement;
-      if (!currentEmbedHost || !currentEmbedHost.isConnected || renderToken !== this.xEmbedRenderToken) {
-        return;
-      }
-
-      if (!currentEmbedHost.querySelector('blockquote.twitter-tweet')) {
-        return;
-      }
-
-      const twitterWindow = window as Window & {
-        twttr?: {
-          widgets?: {
-            load: (element?: HTMLElement) => void;
-          };
-        };
-      };
-
-      twitterWindow.twttr?.widgets?.load(currentEmbedHost);
-    } catch (error) {
-      console.warn('Failed to initialize X embed widgets:', error);
-    }
-  }
-
-  private ensureWidgetsScript(): Promise<void> {
-    if (!this.isBrowser) {
-      return Promise.resolve();
-    }
-
-    const twitterWindow = window as Window & {
-      twttr?: {
-        widgets?: {
-          load: (element?: HTMLElement) => void;
-        };
-      };
-    };
-
-    if (twitterWindow.twttr?.widgets?.load) {
-      return Promise.resolve();
-    }
-
-    if (SocialPreviewComponent.widgetsScriptPromise) {
-      return SocialPreviewComponent.widgetsScriptPromise;
-    }
-
-    SocialPreviewComponent.widgetsScriptPromise = new Promise<void>((resolve, reject) => {
-      const existingScript = this.document.querySelector('script[data-x-widgets="true"]') as HTMLScriptElement | null;
-
-      if (existingScript) {
-        existingScript.addEventListener('load', () => resolve(), { once: true });
-        existingScript.addEventListener('error', () => reject(new Error('Failed to load X widgets script')), { once: true });
-        return;
-      }
-
-      const script = this.document.createElement('script');
-      script.async = true;
-      script.src = 'https://platform.twitter.com/widgets.js';
-      script.charset = 'utf-8';
-      script.dataset['xWidgets'] = 'true';
-      script.addEventListener('load', () => resolve(), { once: true });
-      script.addEventListener('error', () => reject(new Error('Failed to load X widgets script')), { once: true });
-      this.document.body.appendChild(script);
-    });
-
-    return SocialPreviewComponent.widgetsScriptPromise;
   }
 }

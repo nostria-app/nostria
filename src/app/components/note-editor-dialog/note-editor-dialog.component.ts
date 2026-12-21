@@ -1,3 +1,4 @@
+import { sanitizeRichHtml } from '../../services/format/sanitize-rich-html';
 import {
   Component,
   inject,
@@ -6121,7 +6122,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     }
 
     const container = document.createElement('div');
-    container.innerHTML = html;
+    container.innerHTML = sanitizeRichHtml(html);
 
     const extractedFiles = await Promise.all(
       Array.from(container.querySelectorAll('img'))
@@ -6141,7 +6142,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     }
 
     const container = document.createElement('div');
-    container.innerHTML = html;
+    container.innerHTML = sanitizeRichHtml(html);
     this.stripUnsupportedPastedHtmlNodes(container);
 
     const images = Array.from(container.querySelectorAll('img'));
@@ -6344,7 +6345,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
       if (!htmlOrContainer.trim()) {
         return '';
       }
-      container.innerHTML = htmlOrContainer;
+      container.innerHTML = sanitizeRichHtml(htmlOrContainer);
       this.stripUnsupportedPastedHtmlNodes(container);
     } else if (!container.innerHTML.trim() && !container.textContent?.trim()) {
       return '';

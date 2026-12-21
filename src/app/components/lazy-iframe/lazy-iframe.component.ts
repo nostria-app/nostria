@@ -5,6 +5,7 @@ import {
   OnDestroy,
   OnInit,
   PLATFORM_ID,
+  SecurityContext,
   effect,
   inject,
   input,
@@ -12,7 +13,8 @@ import {
   ViewChild,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
-import { SafeResourceUrl } from '@angular/platform-browser';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
+import { isMusicEmbedUrl } from '../../utils/music-embed-url';
 import { IntersectionObserverService } from '../../services/intersection-observer.service';
 
 /**
@@ -63,7 +65,7 @@ export class LazyIframeComponent implements OnInit, OnDestroy {
   readonly src = input<string | SafeResourceUrl | null | undefined>(null);
   readonly allow = input<string | null | undefined>(null);
   readonly referrerpolicy = input<string | null | undefined>(null);
-  readonly sandbox = input<string | null | undefined>(null);
+  private readonly sanitizer = inject(DomSanitizer);
   readonly title = input<string | null | undefined>(null);
   readonly allowfullscreen = input<boolean>(false);
   /** Margin around viewport to start mounting (default: 300px). */
@@ -93,12 +95,10 @@ export class LazyIframeComponent implements OnInit, OnDestroy {
   private resolveSrc(): string | null {
     const url = this.src();
     if (!url) return null;
-    if (typeof url === 'string') return url;
-    // SafeResourceUrl has a `changingThisBreaksApplicationSecurity` internal
-    // string — read it defensively via a toString fallback.
-    const s = (url as unknown as { changingThisBreaksApplicationSecurity?: string })
-      .changingThisBreaksApplicationSecurity;
-    return typeof s === 'string' ? s : String(url);
+    const raw = typeof url === 'string'
+      ? url
+      : this.sanitizer.sanitize(SecurityContext.RESOURCE_URL, url);
+    return raw && isMusicEmbedUrl(raw) ? raw : null;
   }
 
   private mount(url: string): void {
@@ -110,13 +110,12 @@ export class LazyIframeComponent implements OnInit, OnDestroy {
     const iframe = document.createElement('iframe');
     // Attributes are set directly — not through Angular bindings — so the
     // NG0910 restriction on `allow` does not apply.
-    iframe.setAttribute('src', url);
+    iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
     const allowVal = this.allow();
     if (allowVal) iframe.setAttribute('allow', allowVal);
     const refPol = this.referrerpolicy();
     if (refPol) iframe.setAttribute('referrerpolicy', refPol);
-    const sandbox = this.sandbox();
-    if (sandbox) iframe.setAttribute('sandbox', sandbox);
+    iframe.setAttribute('src', url);
     const titleVal = this.title();
     if (titleVal) iframe.setAttribute('title', titleVal);
     if (this.allowfullscreen()) iframe.setAttribute('allowfullscreen', '');

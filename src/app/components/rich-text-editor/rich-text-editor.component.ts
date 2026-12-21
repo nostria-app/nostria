@@ -1,3 +1,4 @@
+import { sanitizeRichHtml } from '../../services/format/sanitize-rich-html';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -332,16 +333,7 @@ export class RichTextEditorComponent implements AfterViewInit {
       return;
     }
 
-    // Use marked with the same configuration as the preview
-    // This ensures consistency between editor and preview
-    marked.use({
-      gfm: true,
-      breaks: true, // Enable line breaks like in the preview
-      pedantic: false,
-    });
-
-    // Parse markdown to HTML using marked
-    const html = marked.parse(markdown) as string;
+    const html = this.convertMarkdownToHtml(markdown);
 
     // Set content safely
     setTimeout(() => {
@@ -1237,7 +1229,7 @@ export class RichTextEditorComponent implements AfterViewInit {
       breaks: true,
       pedantic: false,
     });
-    return marked.parse(markdown) as string;
+    return sanitizeRichHtml(marked.parse(markdown, { async: false }));
   }
 
   private insertMarkdownIntoTextarea(markdown: string): void {
@@ -1399,8 +1391,7 @@ export class RichTextEditorComponent implements AfterViewInit {
         const { html: htmlWithoutBase64, files: extractedFiles } =
           this.extractBase64ImagesFromHtml(html);
 
-        const cleanedHtml = this.stripColorStyles(htmlWithoutBase64);
-        this.insertCleanedHtml(cleanedHtml);
+        this.insertCleanedHtml(sanitizeRichHtml(htmlWithoutBase64));
 
         if (extractedFiles.length > 0) {
           this.snackBar.open(
@@ -1613,39 +1604,6 @@ export class RichTextEditorComponent implements AfterViewInit {
         textarea.focus();
       }, 0);
     }
-  }
-
-  /**
-   * Strip color-related styles from HTML content.
-   * Removes color, background-color, and background properties from inline styles
-   * since the editor outputs Markdown which does not support color formatting.
-   */
-  private stripColorStyles(html: string): string {
-    // Parse the HTML and walk all elements to remove color-related style properties
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = html;
-
-    const elements = tempDiv.querySelectorAll('*');
-    for (const el of elements) {
-      if (el instanceof HTMLElement && el.style) {
-        el.style.color = '';
-        el.style.backgroundColor = '';
-        el.style.background = '';
-
-        // If the style attribute is now empty, remove it entirely
-        if (el.getAttribute('style')?.trim() === '') {
-          el.removeAttribute('style');
-        }
-      }
-
-      // Also remove legacy font color attributes
-      el.removeAttribute('color');
-      if (el.tagName === 'FONT') {
-        el.removeAttribute('color');
-      }
-    }
-
-    return tempDiv.innerHTML;
   }
 
   /**
