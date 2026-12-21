@@ -788,7 +788,10 @@ export class ReactionButtonComponent {
   reactions = signal<ReactionEvents>({ events: [], data: new Map() });
   customEmojis = signal<{ shortcode: string; url: string }[]>([]);
   emojiSets = signal<EmojiSetGroup[]>([]);
-  recentEmojis = signal<RecentEmoji[]>([]);
+  readonly recentEmojis = computed<RecentEmoji[]>(() => {
+    const pubkey = this.accountState.pubkey();
+    return pubkey ? this.accountLocalState.getRecentEmojis(pubkey) : [];
+  });
   emojiSearchQuery = signal<string>('');
   showSigningErrorDialog = signal<boolean>(false);
   signingErrorMessage = signal<string>('');
@@ -820,9 +823,7 @@ export class ReactionButtonComponent {
   readonly quickReactions = ['❤️', '👍', '😂', '😮', '😢', '🔥'];
 
   desktopQuickReactions = computed<{ emoji: string; url?: string }[]>(() => {
-    const pubkey = this.accountState.pubkey();
-    const recent = pubkey ? this.accountLocalState.getRecentEmojis(pubkey) : [];
-    const recentItems = recent
+    const recentItems = this.recentEmojis()
       .filter(item => item.emoji)
       .slice(0, 6)
       .map(item => ({ emoji: item.emoji, url: item.url }));
@@ -977,38 +978,25 @@ export class ReactionButtonComponent {
       this.closeTouchQuickSelect();
     });
 
-    // Load user's custom emojis and emoji sets
-    // Also reloads when emojiSetService.preferencesChanged signal updates (e.g. after installing a set)
-    effect(() => {
+    effect(onCleanup => {
       const pubkey = this.accountState.pubkey();
-      // Track the preferencesChanged signal so this effect re-runs when emoji sets are installed/uninstalled
-      const _version = this.emojiSetService.preferencesChanged();
-      if (!pubkey) {
-        this.customEmojis.set([]);
-        this.emojiSets.set([]);
-        this.recentEmojis.set([]);
-        return;
-      }
+      this.emojiSetService.preferencesChanged();
+      this.customEmojis.set([]);
+      this.emojiSets.set([]);
+      if (!pubkey) return;
 
+      let active = true;
+      onCleanup(() => { active = false; });
       untracked(async () => {
-        try {
-          // Load recent emojis from local state
-          const recent = this.accountLocalState.getRecentEmojis(pubkey);
-          this.recentEmojis.set(recent);
-
-          // Load user's custom emojis
-          const userEmojis = await this.emojiSetService.getUserEmojiSets(pubkey);
-          const emojiArray = Array.from(userEmojis.entries()).map(([shortcode, url]) => ({ shortcode, url }));
-          this.customEmojis.set(emojiArray);
-
-          // Load emoji sets grouped by set for tabbed display
-          const sets = await this.emojiSetService.getUserEmojiSetsGrouped(pubkey);
-          this.emojiSets.set(sets);
-        } catch (error) {
-          this.logger.error('Failed to load custom emojis for reactions:', error);
-          this.customEmojis.set([]);
-          this.emojiSets.set([]);
+        const [emojis, groups] = await Promise.all([
+          this.emojiSetService.getUserEmojiSets(pubkey),
+          this.emojiSetService.getUserEmojiSetsGrouped(pubkey),
+        ]);
+        if (!active) return;
+        if (emojis.size) {
+          this.customEmojis.set(Array.from(emojis, ([shortcode, url]) => ({ shortcode, url })));
         }
+        if (groups.length) this.emojiSets.set(groups);
       });
     });
 
@@ -1627,10 +1615,6 @@ export class ReactionButtonComponent {
     if (!pubkey) return;
 
     this.accountLocalState.addRecentEmoji(pubkey, emoji, url);
-
-    // Update local signal immediately for UI responsiveness
-    const recent = this.accountLocalState.getRecentEmojis(pubkey);
-    this.recentEmojis.set(recent);
   }
 
   private triggerReactionCelebration(emoji: string): void {

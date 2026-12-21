@@ -3,7 +3,7 @@
   [class.three-columns-layout]="columnLayout() === 'three-columns-layout'">
 
   <!-- Feeds Container with Connected Headers and Content -->
-  <div class="columns-container" #columnsContainer #feedsContainer (scroll)="onColumnsScroll($event)">
+  <div class="columns-container" #columnsContainer #feedsContainer>
 
     <!-- Panel Header - sticky, always visible, constrained width -->
     <div class="panel-header">
@@ -206,7 +206,7 @@
 
           <!-- Feed Content -->
           <div class="column-content" #columnContent>
-            @let dynamicEvents = columnEvents().get(dynFeed.id);
+            @let dynamicEvents = getEventsForColumn(dynFeed.id);
             @let dynamicFeedHasEvents = dynamicEvents && dynamicEvents.length > 0;
             @let dynamicInitialLoadComplete = feedService.getColumnInitialLoadComplete(dynFeed.id);
             @let dynamicIsRefreshing = feedService.getColumnRefreshingState(dynFeed.id)?.() ?? false;
@@ -258,8 +258,8 @@
             </div>
             } @else {
             <div class="column-items">
-              @let dynamicRenderItems = feedRenderItems().get(dynFeed.id);
-              @for (item of dynamicRenderItems || []; track item.key) {
+              @let dynamicRenderItems = feedRenderItems();
+              @for (item of dynamicRenderItems; track item.key) {
               @if (item.kind === 'event') {
               <app-event [event]="item.event" [inFeedsPanel]="true" [attr.data-feed-event-id]="item.event.id"></app-event>
               } @else {
@@ -294,7 +294,7 @@
           <!-- Floating new posts button - positioned sticky relative to column-unit -->
           @if (getPendingEventsCount(feed.id) > 0) {
           <div class="new-posts-floating">
-            <button mat-raised-button color="primary" (click)="loadNewPosts(feed.id)" class="new-posts-button">
+            <button mat-flat-button (click)="loadNewPosts(feed.id)" class="new-posts-button">
               <mat-icon>arrow_upward</mat-icon>
               {{ newNotesLabel(getPendingEventsCount(feed.id)) }}
             </button>
@@ -337,7 +337,7 @@
             } @else if (feed.id === 'default-feed-trending' || feed.source === 'trending') {
             <!-- Trending column uses dedicated trending component -->
             <app-trending-column></app-trending-column>
-            } @else if (feedHasNoResults().get(feed.id)) {
+            } @else if (feedHasNoResults()) {
             <!-- Show no results message when initial load is complete but no events found -->
             <div class="no-results-state">
               <div class="no-results-content">
@@ -356,7 +356,7 @@
                 </button>
               </div>
             </div>
-            } @else if (isLoading() || !feedHasEvents().get(feed.id)) {
+            } @else if (isLoading() || !feedHasEvents()) {
             <!-- Show skeleton items while content is loading or no events available yet -->
             <div class="column-skeleton-items">
               @for (item of [1, 2, 3, 4, 5, 6]; track $index) {
@@ -394,7 +394,7 @@
             </div>
             } @else {
             <div class="column-items">
-              @let feedItems = feedRenderItems().get(feed.id);
+              @let feedItems = feedRenderItems();
               @if (feedItems && feedItems.length > 0) {
               @for (item of feedItems; track item.key) {
               @if (item.kind === 'event') {
@@ -428,7 +428,7 @@
             <!-- Loading more indicator - only show when we have content and are loading more -->
             @let columnLoadingState = feedService.getColumnLoadingState(feed.id);
             @let columnHasMore = feedService.getColumnHasMore(feed.id);
-            @let loadMoreEventsData = columnEvents().get(feed.id);
+            @let loadMoreEventsData = getEventsForColumn(feed.id);
             @if (loadMoreEventsData && loadMoreEventsData.length > 0 && columnLoadingState && columnLoadingState() &&
             columnHasMore && columnHasMore()) {
             <div class="column-loading-more">

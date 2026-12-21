@@ -74,7 +74,7 @@
   </mat-card-header>
 
   @if (!hideHeader()) {
-  <app-event-header [event]="repostedEvent" [isEdited]="isEdited()" [editedAt]="editedAt()"></app-event-header>
+  <app-event-header [class.feed-author]="inFeedsPanel()" [event]="repostedEvent" [isEdited]="isEdited()" [editedAt]="editedAt()"></app-event-header>
   }
   @if (activeTtsPlayback(); as playback) {
   <div class="event-tts-pill" tabindex="0" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
@@ -648,7 +648,7 @@
 
   <!-- Current event (the reply) -->
   @if (!hideHeader()) {
-  <app-event-header [event]="item.event" [isEdited]="isEdited()" [editedAt]="editedAt()"></app-event-header>
+  <app-event-header [class.feed-author]="inFeedsPanel()" [event]="item.event" [isEdited]="isEdited()" [editedAt]="editedAt()"></app-event-header>
   }
   @if (activeTtsPlayback(); as playback) {
   <div class="event-tts-pill" tabindex="0" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
@@ -835,7 +835,7 @@
   } @else {
   <!-- Normal event structure -->
   @if (!hideHeader()) {
-  <app-event-header [event]="item.event" [isEdited]="isEdited()" [editedAt]="editedAt()"></app-event-header>
+  <app-event-header [class.feed-author]="inFeedsPanel()" [event]="item.event" [isEdited]="isEdited()" [editedAt]="editedAt()"></app-event-header>
   }
   @if (activeTtsPlayback(); as playback) {
   <div class="event-tts-pill" tabindex="0" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
@@ -1093,7 +1093,8 @@
       }
 
       <!-- Reply (opens note editor) -->
-      <div class="action-button comment-action" role="button" [class.disabled]="isThreadInteractionBlocked()"
+      <button type="button" class="action-button comment-action" aria-label="Reply"
+        i18n-aria-label="@@event.actions.reply" [class.disabled]="isThreadInteractionBlocked()"
         [class.engagement-loading]="interactionsLoading()" [class.engagement-ready]="interactionsReady()"
         [attr.aria-disabled]="isThreadInteractionBlocked()"
         [attr.tabindex]="requiresSpamConfirmation() || isThreadInteractionBlocked() ? -1 : 0"
@@ -1106,7 +1107,7 @@
           [attr.aria-hidden]="interactionsLoading() && replyCount() === 0 ? 'true' : null">{{ replyCountDisplay() || '00' }}</span>
         }
         <span class="action-text" i18n="@@event.actions.reply">Reply</span>
-      </div>
+      </button>
 
       @if (xLinkedPost(); as linkedPost) {
       <a class="action-button x-action" [href]="linkedPost.url" target="_blank" rel="noopener noreferrer"
@@ -1135,7 +1136,8 @@
       </div>
 
       <!-- Share with count (reposts + quotes) -->
-      <div class="action-button share-action" role="button" [class.disabled]="isThreadInteractionBlocked()"
+      <button type="button" class="action-button share-action" aria-label="Share"
+        i18n-aria-label="@@event.actions.share" [class.disabled]="isThreadInteractionBlocked()"
         [class.engagement-loading]="interactionsLoading()" [class.engagement-ready]="interactionsReady()"
         [attr.aria-disabled]="isThreadInteractionBlocked()"
         [attr.tabindex]="requiresSpamConfirmation() || isThreadInteractionBlocked() ? -1 : 0"
@@ -1147,20 +1149,22 @@
           [attr.aria-hidden]="interactionsLoading() && shareCount() === 0 ? 'true' : null">{{ shareCountDisplay() || '00' }}</span>
         }
         <span class="action-text" i18n="@@event.actions.share">Share</span>
-      </div>
+      </button>
 
       <!-- Bookmark (inline) -->
-      <div class="action-button bookmark-action" role="button" [attr.tabindex]="requiresSpamConfirmation() ? -1 : 0"
+      <button type="button" class="action-button bookmark-action" aria-label="Bookmark"
+        i18n-aria-label="@@event.actions.bookmark" [attr.tabindex]="requiresSpamConfirmation() ? -1 : 0"
         (click)="onBookmarkClick($event)" (contextmenu)="onActionsDisplayModeToggle($event)"
         (touchstart)="onBookmarkLongPressStart($event)" (touchend)="onBookmarkLongPressEnd()"
         (touchcancel)="onBookmarkLongPressEnd()">
         <mat-icon class="action-icon">{{ getBookmarkIcon(targetItem.event) }}</mat-icon>
         <span class="action-text" i18n="@@event.actions.bookmark">Bookmark</span>
-      </div>
+      </button>
 
       <!-- Top emojis indicator (right-aligned) -->
       @if (!compact() && (likes().length > 0 || reactionCountHint() > 0 || zapCount() > 0 || repostCount() > 0 || quoteCount() > 0 || engagementLoading())) {
-      <div class="emoji-indicators" (click)="toggleReactionsSummary(); $event.stopPropagation()"
+      <button type="button" aria-label="Reactions" i18n-aria-label="@@event.reactions.tab"
+        [attr.aria-expanded]="showReactionsSummary()" class="emoji-indicators" (click)="toggleReactionsSummary(); $event.stopPropagation()"
         [class.engagement-loading]="engagementLoading()" [class.engagement-ready]="engagementReady()"
         (contextmenu)="onActionsDisplayModeToggle($event); $event.stopPropagation()"
         (touchstart)="onBookmarkLongPressStart($event)" (touchend)="onBookmarkLongPressEnd()"
@@ -1183,7 +1187,7 @@
         </span>
         }
         <mat-icon class="emoji-more">{{ showReactionsSummary() ? 'expand_less' : 'expand_more' }}</mat-icon>
-      </div>
+      </button>
       }
     </div>
 

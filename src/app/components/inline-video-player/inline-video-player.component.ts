@@ -224,9 +224,9 @@ export class InlineVideoPlayerComponent implements AfterViewInit, OnDestroy {
     // NOTE: This effect handles both auto-play and auto-pause based on viewport visibility.
     effect(() => {
       const inViewport = this.isInViewport();
-      const feedsAutoPlayAllowed = this.videoPlayback.autoPlayAllowed();
       const isBlurred = this.blurred();
       const isInFeeds = this.inFeedsPanel();
+      const canAutoPlay = !isInFeeds || this.videoPlayback.autoPlayAllowed();
       const video = this.videoElement?.nativeElement;
 
       if (!video) return;
@@ -235,10 +235,6 @@ export class InlineVideoPlayerComponent implements AfterViewInit, OnDestroy {
       if (isBlurred) {
         return;
       }
-
-      // For videos in the Feeds panel, only auto-play when Feeds is visible
-      // For videos elsewhere (profiles, etc.), always allow auto-play based on viewport
-      const canAutoPlay = isInFeeds ? feedsAutoPlayAllowed : true;
 
       if (inViewport) {
         // Video entered viewport

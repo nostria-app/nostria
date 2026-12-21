@@ -86,7 +86,7 @@ interface ParsedDimensions {
 }
 
 /**
- * Represents a pending resolution for a nostr mention that timed out during initial parsing.
+ * Represents a pending resolution for a nostr mention that will resolve after initial parsing.
  * The promise resolves with the NostrData once the profile is loaded.
  */
 export interface PendingMentionResolution {
@@ -116,42 +116,12 @@ export class ParsingService implements OnDestroy {
   readonly media = inject(MediaPlayerService);
   private emojiSetService = inject(EmojiSetService);
 
-  // Cache for parsed nostr URIs to prevent repeated parsing
-  private nostrUriCache = new Map<
-    string,
-    { type: string; data: any; displayName: string } | null
-  >();
-
-  // Map to track pending nostr URI parsing to prevent race conditions
-  private pendingNostrUriRequests = new Map<
-    string,
-    Promise<{ type: string; data: any; displayName: string } | null>
-  >();
-
-  // Store interval handle for cleanup
-  private cacheCleanupIntervalHandle: ReturnType<typeof setInterval> | null = null;
-
-  constructor() {
-    // Clean up cache periodically to prevent memory leaks
-    this.cacheCleanupIntervalHandle = setInterval(() => {
-      if (this.nostrUriCache.size > 500) {
-        this.logger.debug(
-          `Parsing service cache size: ${this.nostrUriCache.size}. Consider clearing if too large.`
-        );
-        // Optionally clear cache if it gets too large
-        if (this.nostrUriCache.size > 1000) {
-          this.clearNostrUriCache();
-          this.logger.info('Cleared nostr URI cache due to size limit');
-        }
-      }
-    }, 60000); // Check every minute
-  }
+  // Shared across notes. Reclaim old entries without invalidating other cards on unmount.
+  private readonly nostrUriCache = new Map<string, { value: NostrData; expires: number }>();
+  private readonly pendingNostrUriRequests = new Map<string, Promise<NostrData | null>>();
 
   ngOnDestroy(): void {
-    if (this.cacheCleanupIntervalHandle) {
-      clearInterval(this.cacheCleanupIntervalHandle);
-      this.cacheCleanupIntervalHandle = null;
-    }
+    this.clearNostrUriCache();
   }
 
   private parseDimValue(dimValue: string): ParsedDimensions | undefined {
@@ -170,31 +140,26 @@ export class ParsingService implements OnDestroy {
     return { width, height };
   }
 
-  async parseNostrUri(
-    uri: string
-  ): Promise<{ type: string; data: any; displayName: string } | null> {
-    // Check cache first
-    if (this.nostrUriCache.has(uri)) {
-      return this.nostrUriCache.get(uri)!;
-    }
+  async parseNostrUri(uri: string): Promise<NostrData | null> {
+    const cached = this.nostrUriCache.get(uri);
+    if (cached && cached.expires > Date.now()) return cached.value;
+    const pending = this.pendingNostrUriRequests.get(uri);
+    if (pending) return pending;
 
-    // Check if there's already a pending request for this URI
-    if (this.pendingNostrUriRequests.has(uri)) {
-      return this.pendingNostrUriRequests.get(uri)!;
-    }
-
-    // Create and store the promise to prevent race conditions
-    const parsePromise = this.parseNostrUriInternal(uri);
-    this.pendingNostrUriRequests.set(uri, parsePromise);
-
+    const request = this.parseNostrUriInternal(uri);
+    this.pendingNostrUriRequests.set(uri, request);
     try {
-      const result = await parsePromise;
-      // Cache the result
-      this.nostrUriCache.set(uri, result);
-      return result;
+      const value = await request;
+      if (value && this.pendingNostrUriRequests.get(uri) === request) {
+        if (this.nostrUriCache.size >= 1000) {
+          const oldest = this.nostrUriCache.keys().next().value;
+          if (oldest !== undefined) this.nostrUriCache.delete(oldest);
+        }
+        this.nostrUriCache.set(uri, { value, expires: Date.now() + 5 * 60_000 });
+      }
+      return value;
     } finally {
-      // Always clean up the pending request
-      this.pendingNostrUriRequests.delete(uri);
+      if (this.pendingNostrUriRequests.get(uri) === request) this.pendingNostrUriRequests.delete(uri);
     }
   }
 
@@ -366,7 +331,9 @@ export class ParsingService implements OnDestroy {
     ':black_circle:': '⚫',
   };
 
-  async parseContent(content: unknown, tags?: HashtagSource, authorPubkey?: string): Promise<ParseContentResult> {
+  async parseContent(
+    content: unknown, tags?: HashtagSource, authorPubkey?: string, options: { deferProfiles?: boolean } = {},
+  ): Promise<ParseContentResult> {
     const normalizedContent = this.normalizeContent(content);
     if (!normalizedContent) return { tokens: [], pendingMentions: [] };
 
@@ -590,57 +557,35 @@ export class ParsingService implements OnDestroy {
       }
     }
 
-    // Track pending mention resolutions for profiles that time out
     const pendingMentions: PendingMentionResolution[] = [];
+    const processedNostrMatches = await Promise.all(nostrMatches.map(async nostrMatch => {
+      const original = nostrMatch.match[0].replace(/^@/, '');
+      const identifier = original.startsWith('nostr:') ? original : 'nostr:' + original;
+      const request = this.parseNostrUri(identifier);
+      const isProfile = /^nostr:(npub|nprofile)1/i.test(identifier);
+      if (!isProfile) return { ...nostrMatch, nostrData: await request };
 
-    // Batch process nostr URIs with a short timeout to balance speed and completeness
-    const nostrDataPromises = nostrMatches.map(async nostrMatch => {
+      // Text and media can render immediately. Other consumers (e.g. read aloud)
+      // still prefer resolved names, but only within a bounded wait.
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        // Add timeout protection (800ms per URI) for quick loading
-        let timedOut = false;
-        const timeoutPromise = new Promise<null>((resolve) =>
-          setTimeout(() => { timedOut = true; resolve(null); }, 800)
-        );
-
-        // Normalize the match: strip @ prefix and add nostr: prefix if needed
-        let identifier = nostrMatch.match[0];
-        if (identifier.startsWith('@')) {
-          identifier = identifier.slice(1);
+        const nostrData = options.deferProfiles ? null : await Promise.race([
+          request,
+          new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 800); }),
+        ]);
+        if (!nostrData) {
+          pendingMentions.push({
+            tokenId: this.generateStableTokenId(nostrMatch.index, nostrMatch.match[0], 'nostr-mention'),
+            promise: request,
+          });
         }
-        if (!identifier.startsWith('nostr:')) {
-          identifier = 'nostr:' + identifier;
-        }
-
-        const nostrDataPromise = this.parseNostrUri(identifier);
-        const nostrData = await Promise.race([nostrDataPromise, timeoutPromise]);
-
-        return {
-          ...nostrMatch,
-          nostrData,
-          timedOut: timedOut && !nostrData,
-          identifier,
-          backgroundPromise: timedOut && !nostrData ? nostrDataPromise : null,
-        };
-      } catch (error) {
-        console.warn('Error parsing nostr URI:', nostrMatch.match[0], error);
-        return {
-          ...nostrMatch,
-          nostrData: null,
-          timedOut: false,
-          identifier: nostrMatch.match[0],
-          backgroundPromise: null,
-        };
+        return { ...nostrMatch, nostrData };
+      } finally {
+        clearTimeout(timer);
       }
-    });
+    }));
 
-    // Wait for all nostr URIs to complete (each has its own timeout)
-    const processedNostrMatches = await Promise.all(nostrDataPromises);
-
-    // Add all nostr matches to the matches array (with or without resolved data)
-    for (const { match, index, length, nostrData, timedOut, backgroundPromise } of processedNostrMatches) {
-      // Generate the token ID now so we can reference it in pending resolutions
-      const tokenId = this.generateStableTokenId(index, match[0], 'nostr-mention');
-
+    for (const { match, index, length, nostrData } of processedNostrMatches) {
       matches.push({
         start: index,
         end: index + length,
@@ -648,14 +593,6 @@ export class ParsingService implements OnDestroy {
         type: 'nostr-mention',
         nostrData: nostrData || undefined,
       });
-
-      // If this mention timed out, track the background promise for late resolution
-      if (timedOut && backgroundPromise) {
-        pendingMentions.push({
-          tokenId,
-          promise: backgroundPromise as Promise<NostrData | null>,
-        });
-      }
     }
 
     // Find Cashu tokens (ecash)

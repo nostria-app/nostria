@@ -1,6 +1,8 @@
 import { Clipboard } from '@angular/cdk/clipboard';
 import {
   Component,
+  PLATFORM_ID,
+  untracked,
   inject,
   signal,
   computed,
@@ -11,7 +13,7 @@ import {
   ViewChild,
   input,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
@@ -67,10 +69,9 @@ export class RelayColumnComponent implements OnDestroy {
 
   @ViewChild('loadMoreTrigger')
   set loadMoreTrigger(element: ElementRef<HTMLDivElement> | undefined) {
-    if (element?.nativeElement) {
-      this.loadMoreTriggerElement = element.nativeElement;
-      this.observeLoadMoreTrigger();
-    }
+    this.intersectionObserver?.disconnect();
+    this.loadMoreTriggerElement = element?.nativeElement;
+    this.observeLoadMoreTrigger();
   }
 
   // State
@@ -97,8 +98,7 @@ export class RelayColumnComponent implements OnDestroy {
   private displayCount = signal(PAGE_SIZE);
 
   // Pool and subscription management
-  private pool: SimplePool | null = null;
-  private abortController: AbortController | null = null;
+  private abortController?: AbortController;
   private intersectionObserver?: IntersectionObserver;
 
   // Filter events based on showReplies and showReposts settings
@@ -231,13 +231,18 @@ export class RelayColumnComponent implements OnDestroy {
   });
 
   constructor() {
-    // React to relay domain changes
+    if (!isPlatformBrowser(inject(PLATFORM_ID))) return;
     effect(() => {
       const domain = this.relayDomain();
-      if (domain) {
-        this.fetchRelayInfo();
-        this.fetchEvents();
-      }
+      untracked(() => {
+        this.cleanup();
+        this.relayInfo.set(null);
+        this.isRefreshing.set(false);
+        if (domain) {
+          void this.fetchRelayInfo();
+          void this.fetchEvents();
+        }
+      });
     });
 
     // Load saved relays and showReplies/showReposts settings when account changes
@@ -260,11 +265,7 @@ export class RelayColumnComponent implements OnDestroy {
 
   private cleanup(): void {
     this.abortController?.abort();
-    const urls = this.relayUrls();
-    if (urls.length > 0) {
-      this.pool?.close(urls);
-    }
-    this.pool = null;
+    this.abortController = undefined;
   }
 
   private async loadSavedRelays(pubkey: string): Promise<void> {
@@ -410,11 +411,11 @@ export class RelayColumnComponent implements OnDestroy {
     this.isLoadingInfo.set(true);
     try {
       const info = await this.relaysService.fetchNip11Info(url);
-      this.relayInfo.set(info);
+      if (url === this.relayUrl()) this.relayInfo.set(info);
     } catch (error) {
       this.logger.error('Error fetching relay info:', error);
     } finally {
-      this.isLoadingInfo.set(false);
+      if (url === this.relayUrl()) this.isLoadingInfo.set(false);
     }
   }
 
@@ -429,69 +430,84 @@ export class RelayColumnComponent implements OnDestroy {
     this.error.set(null);
     this.authRequired.set(false);
     this.authError.set(null);
-    this.displayCount.set(PAGE_SIZE);
-    this.allEvents.set([]);
+    if (!this.isRefreshing()) {
+      this.displayCount.set(PAGE_SIZE);
+      this.allEvents.set([]);
+    }
 
-    this.abortController = new AbortController();
+    const controller = new AbortController();
+    this.abortController = controller;
+    const { signal } = controller;
+    const pool = new SimplePool({ enablePing: false, enableReconnect: false });
+    const events = new Map<string, Event>();
+    let frame: number | undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+
+    // A relay can deliver hundreds of events in one burst. Publish one ordered
+    // snapshot per frame, without waiting for the slowest relay's EOSE.
+    const flush = () => {
+      frame = undefined;
+      if (!signal.aborted) {
+        this.allEvents.set([...events.values()].sort((a, b) => b.created_at - a.created_at));
+      }
+    };
+    const finish = () => {
+      if (signal.aborted) return;
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        flush();
+      }
+      this.isLoading.set(false);
+      this.isRefreshing.set(false);
+    };
 
     try {
-      this.pool = new SimplePool({ enablePing: false, enableReconnect: true });
-
-      const filter: Filter = {
-        kinds: [1], // Text notes
-        limit: 100,
-      };
-
-      const events: Event[] = [];
-
-      // Get auth callback for NIP-42 authentication
-      const authCallback = this.relayAuthService.getAuthCallback();
-
-      // Query the relay(s) with auth support
-      const sub = this.pool.subscribeMany(urls, filter, {
-        onauth: authCallback,
-        onevent: (event: Event) => {
-          // Filter event through centralized processor (expiration, deletion, muting)
-          if (!this.eventProcessor.shouldAcceptEvent(event)) {
-            return;
-          }
-          events.push(event);
-          // Sort by created_at descending and update
-          events.sort((a, b) => b.created_at - a.created_at);
-          this.allEvents.set([...events]);
+      // NIP-01 notes and NIP-18 reposts. The existing toggles filter the cached snapshot.
+      const filter: Filter = { kinds: [1, 6, 16], limit: 100 };
+      const subscription = pool.subscribe(urls, filter, {
+        onauth: this.relayAuthService.getAuthCallback(),
+        onevent: event => {
+          if (signal.aborted || events.has(event.id) || !this.eventProcessor.shouldAcceptEvent(event)) return;
+          events.set(event.id, event);
+          frame ??= requestAnimationFrame(flush);
         },
-        oneose: () => {
-          this.logger.debug(`Got ${events.length} events from ${urls.length} relay(s)`);
-          this.isLoading.set(false);
-          this.isRefreshing.set(false);
-        },
-        onclose: (reasons) => {
-          // Reasons is an array of close reasons from all relays
-          for (const { reason, url } of reasons) {
-            this.logger.debug(`Subscription closed for ${url}: ${reason}`);
-
-            // Check for auth-required or restricted messages
-            if (reason.includes('auth-required:') || reason.includes('restricted:')) {
-              this.logger.info(`Relay ${url} requires authentication: ${reason}`);
-              this.authRequired.set(true);
-              this.authError.set(reason);
-              this.isLoading.set(false);
-              this.isRefreshing.set(false);
-              break;
+        oneose: finish,
+        onclose: reasons => {
+          if (signal.aborted) return;
+          finish();
+          if (!events.size) {
+            for (const { reason } of reasons) {
+              if (reason.includes('auth-required:') || reason.includes('restricted:')) {
+                this.authRequired.set(true);
+                this.authError.set(reason);
+                break;
+              }
             }
           }
         },
       });
 
-      // Set timeout to close subscription
-      setTimeout(() => {
-        sub.close();
+      signal.addEventListener('abort', async () => {
+        if (frame !== undefined) cancelAnimationFrame(frame);
+        clearTimeout(timeout);
+        // nostr-tools queues CLOSE frames asynchronously. Drain them before closing the sockets.
+        try {
+          await subscription.close();
+        } finally {
+          pool.destroy();
+        }
+      }, { once: true });
+
+      timeout = setTimeout(() => {
+        finish();
+        controller.abort();
       }, 15000);
     } catch (error) {
       this.logger.error('Error fetching events from relay:', error);
       this.error.set('Failed to load events from relay');
-      this.isLoading.set(false);
-      this.isRefreshing.set(false);
+      pool.destroy();
+      finish();
+      controller.abort();
     }
   }
 

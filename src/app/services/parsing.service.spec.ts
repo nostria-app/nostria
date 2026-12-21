@@ -1,5 +1,6 @@
 import '@angular/compiler';
 import { Injector } from '@angular/core';
+import { nip19 } from 'nostr-tools';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ParsingService } from './parsing.service';
 import { DataService } from './data.service';
@@ -65,6 +66,21 @@ describe('ParsingService', () => {
 
   afterEach(() => {
     service?.ngOnDestroy();
+  });
+
+  it('renders text before a slow profile resolves and shares the lookup across notes', async () => {
+    const npub = nip19.npubEncode('a'.repeat(64));
+    let finish!: () => void;
+    const lookup = new Promise<undefined>(resolve => { finish = () => resolve(undefined); });
+    vi.mocked(mockDataService.getProfile).mockReturnValue(lookup);
+    const parse = () => service.parseContent(`Hi nostr:${npub}`, [], undefined, { deferProfiles: true });
+    const [first, second] = await Promise.all([parse(), parse()]);
+    expect(first.tokens[0].content).toBe('Hi ');
+    expect(first.pendingMentions[0].tokenId).toBe(first.tokens[1].id);
+    expect(second.pendingMentions).toHaveLength(1);
+    expect(mockDataService.getProfile).toHaveBeenCalledTimes(1);
+    finish();
+    await expect(first.pendingMentions[0].promise).resolves.toMatchObject({ displayName: 'npub1test...' });
   });
 
   it.each([

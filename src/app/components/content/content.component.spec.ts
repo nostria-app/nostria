@@ -261,11 +261,31 @@ describe('ContentComponent', () => {
     expect(component.content()).toBe('Second');
   });
 
-  it('should clean up on destroy', () => {
+  it('does not evict URI lookups belonging to other notes when destroyed', () => {
     fixture.componentRef.setInput('content', 'test');
     fixture.detectChanges();
     fixture.destroy();
-    expect(mockParsingService.clearNostrUriCache).toHaveBeenCalled();
+    expect(mockParsingService.clearNostrUriCache).not.toHaveBeenCalled();
+  });
+
+  it('renders the latest content when an earlier parse finishes late', async () => {
+    type Parsed = Awaited<ReturnType<ParsingService['parseContent']>>;
+    let resolveFirst!: (result: Parsed) => void;
+    const first = new Promise<Parsed>(resolve => { resolveFirst = resolve; });
+    mockParsingService.parseContent.mockReturnValueOnce(first);
+    fixture.componentRef.setInput('content', 'First');
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(mockParsingService.parseContent).toHaveBeenCalledTimes(1));
+
+    mockParsingService.parseContent.mockResolvedValueOnce({
+      tokens: [{ type: 'text', id: 0, content: 'Second' }], pendingMentions: [],
+    });
+    fixture.componentRef.setInput('content', 'Second');
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(component.contentTokens()[0]?.content).toBe('Second'));
+    resolveFirst({ tokens: [{ type: 'text', id: 0, content: 'First' }], pendingMentions: [] });
+    await first;
+    expect(component.contentTokens()[0]?.content).toBe('Second');
   });
 
   it('should replace previewed URLs with inline preview token metadata', () => {

@@ -343,7 +343,8 @@
   }
 
   &:focus-visible {
-    outline: none;
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: -2px;
   }
 
   &.disabled {
@@ -694,6 +695,10 @@
 
 // Top emojis indicator (right-aligned in actions row)
 .emoji-indicators {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1366,6 +1371,80 @@
     background: linear-gradient(to bottom,
         transparent,
         var(--mat-sys-surface-container-low)) !important;
+  }
+}
+
+// Feed cards share a continuous reading surface. Keep thread and dialog layouts independent.
+:host(.feed-event) {
+  .note-card {
+    border: 0;
+    border-radius: 0;
+    margin-bottom: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--mat-sys-outline-variant) 65%, transparent);
+
+    &:focus-visible {
+      outline: 2px solid var(--mat-sys-primary);
+      outline-offset: -2px;
+    }
+  }
+
+  .note-footer {
+    min-height: 0;
+    padding-block: 2px 6px;
+  }
+
+  .actions-row {
+    border-top: 0;
+    padding-top: 0;
+    opacity: 1;
+  }
+
+  .action-button,
+  .emoji-indicators {
+    min-height: 40px;
+    padding-inline: 6px;
+    border-radius: var(--mat-sys-corner-full);
+  }
+
+  .action-button:not(:hover, :focus-visible, .disabled, :has(.reacted)) {
+    color: var(--mat-sys-on-surface-variant);
+  }
+
+  .action-button:not(.disabled):is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--mat-sys-primary) 8%, transparent);
+  }
+
+  .action-count {
+    order: 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .count-placeholder,
+  .aggregated-emojis-placeholder {
+    visibility: hidden;
+  }
+
+  @container note-card (min-width: 600px) {
+    .note-card > app-event-header + mat-card-content,
+    .note-card > .note-footer {
+      padding-inline-start: 68px;
+      padding-inline-end: 20px;
+    }
+
+    .actions-row:not(.mode-icons-only) {
+      justify-content: flex-start;
+      gap: 2.5cqi;
+
+      .action-button {
+        flex: 0 1 auto;
+        padding-inline: 8px;
+      }
+
+      .action-text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    }
   }
 }
 

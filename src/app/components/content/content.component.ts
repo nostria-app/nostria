@@ -76,14 +76,7 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
 
   // Cached parsed tokens - managed outside of computed
   private _cachedTokens = signal<ContentToken[]>([]);
-  private _lastParsedContent = '';
-
-  // Debouncing for content parsing
-  private parseDebounceTimer?: number;
-  private readonly PARSE_DEBOUNCE_TIME = 100; // milliseconds
-
-  // Track if parsing is in progress to prevent overlapping operations
-  private _isParsing = signal<boolean>(false);
+  private parseGeneration = 0;
 
   // Processed content tokens - returns cached or empty based on visibility
   contentTokens = computed<ContentToken[]>(() => {
@@ -148,25 +141,15 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
   });
 
   constructor() {
-    // Effect to parse content when it changes and component is visible
     effect(() => {
-      const shouldRender = this._isVisible() || this._hasBeenVisible();
-      const currentContent = this.normalizeContent(this.content());
-
-      if (!shouldRender) {
-        return;
-      }
-
-      // Read isParsing without creating a dependency to avoid re-triggering
-      const isParsing = untracked(() => this._isParsing());
-      if (isParsing) {
-        return;
-      }
-
-      // Only reparse if content has actually changed
-      if (currentContent !== this._lastParsedContent) {
-        this.debouncedParseContent(currentContent);
-      }
+      if (!this.shouldShowContent()) return;
+      const content = this.normalizeContent(this.content());
+      const event = this.event();
+      const generation = ++this.parseGeneration;
+      untracked(() => {
+        if (generation > 1) this._cachedTokens.set([]);
+        if (content) void this.parseContent(content, event, generation);
+      });
     });
 
     effect(() => {
@@ -186,64 +169,23 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
       this.intersectionObserverService.unobserve(this.contentContainer.nativeElement);
     }
 
-    // Clear debounce timer
-    if (this.parseDebounceTimer) {
-      window.clearTimeout(this.parseDebounceTimer);
-    }
-
-    // Clean up cached state
-    this._cachedTokens.set([]);
-    this._lastParsedContent = '';
-
-    // Clear parsing service cache for this content
-    this.parsing.clearNostrUriCache();
+    this.parseGeneration++;
   }
 
-  /**
-   * Debounced content parsing to prevent rapid re-parsing
-   */
-  private debouncedParseContent(content: string): void {
-    // Clear any existing timer
-    if (this.parseDebounceTimer) {
-      window.clearTimeout(this.parseDebounceTimer);
+  private async parseContent(content: string, event: NostrEvent | null, generation: number): Promise<void> {
+    try {
+      const result = await this.parsing.parseContent(content, event ?? undefined, event?.pubkey, {
+        deferProfiles: true,
+      });
+      // A recycled card may already be showing a different note.
+      if (generation !== this.parseGeneration) return;
+      this._cachedTokens.set(result.tokens);
+      this.resolvePendingMentions(result.pendingMentions, generation);
+    } catch (error) {
+      if (generation !== this.parseGeneration) return;
+      console.error('Error parsing content:', error);
+      this._cachedTokens.set([{ id: 0, type: 'text', content }]);
     }
-
-    // Set a new timer
-    this.parseDebounceTimer = window.setTimeout(async () => {
-      try {
-        this._isParsing.set(true);
-        const currentEvent = this.event();
-        const authorPubkey = currentEvent?.pubkey;
-        const result = await this.parsing.parseContent(content, currentEvent ?? undefined, authorPubkey);
-
-        // Update cached tokens - inline rendering of event/article mentions is now handled by note-content.component
-        untracked(() => {
-          this._cachedTokens.set(result.tokens);
-          this._lastParsedContent = content;
-        });
-
-        // Resolve any pending mention profiles in the background
-        if (result.pendingMentions.length > 0) {
-          this.resolvePendingMentions(result.pendingMentions);
-        }
-      } catch (error) {
-        console.error('Error parsing content:', error);
-
-        // Fallback: If parsing fails completely, create a simple text token
-        // so the raw content is still displayed to the user
-        untracked(() => {
-          const fallbackTokens: ContentToken[] = [{
-            id: 0,
-            type: 'text',
-            content: this.normalizeContent(content)
-          }];
-          this._cachedTokens.set(fallbackTokens);
-          this._lastParsedContent = content;
-        });
-      } finally {
-        this._isParsing.set(false);
-      }
-    }, this.PARSE_DEBOUNCE_TIME);
   }
 
   private normalizeContent(content: unknown): string {
@@ -301,13 +243,13 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * Resolves pending mention profiles that timed out during initial parsing.
+   * Resolves profiles without blocking the rest of the note.
    * When a profile loads, updates the corresponding token in the cached tokens array.
    */
-  private resolvePendingMentions(pendingMentions: PendingMentionResolution[]): void {
+  private resolvePendingMentions(pendingMentions: PendingMentionResolution[], generation: number): void {
     for (const pending of pendingMentions) {
       pending.promise.then(nostrData => {
-        if (!nostrData) return;
+        if (!nostrData || generation !== this.parseGeneration) return;
 
         // Update the token in the cached array
         const currentTokens = this._cachedTokens();
@@ -350,7 +292,7 @@ export class ContentComponent implements AfterViewInit, OnDestroy {
     const element = this.contentContainer.nativeElement;
 
     const observerRoot = this.resolveObserverRoot(element);
-    const rootMargin = this.inFeedsPanel() ? '1400px 0px 2200px 0px' : '200px';
+    const rootMargin = this.inFeedsPanel() ? '600px 0px 1000px 0px' : '200px';
 
     this.intersectionObserverService.observe(
       element,

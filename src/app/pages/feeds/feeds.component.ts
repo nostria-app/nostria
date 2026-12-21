@@ -1,5 +1,7 @@
 import {
   Component,
+  afterRenderEffect,
+  viewChild,
   ViewChild,
   ElementRef,
   computed,
@@ -214,8 +216,7 @@ export class FeedsComponent implements OnDestroy {
   headerHidden = signal(false);
   // Feeds has its own scroll position tracking (independent from left panel)
   // This ensures scroll position is preserved when navigating away and back
-  feedsScrollTop = signal(0);
-  feedsScrolledToTop = computed(() => this.feedsScrollTop() < 100);
+  readonly feedsScrolledToTop = signal(true);
   // Track if user has scrolled away from top at least once since feed was activated.
   // Prevents auto-loading pending events immediately on startup when scroll is at 0.
   private userHasScrolledAway = signal(false);
@@ -307,9 +308,8 @@ export class FeedsComponent implements OnDestroy {
   });
   @ViewChild('columnsContainer') columnsContainer!: ElementRef<HTMLDivElement>;
   @ViewChild('fixedScrollbar') fixedScrollbar!: ElementRef<HTMLDivElement>;
-  @ViewChild('loadMoreTrigger') loadMoreTrigger?: ElementRef<HTMLDivElement>;
+  private readonly loadMoreTrigger = viewChild<ElementRef<HTMLDivElement>>('loadMoreTrigger');
   private isSyncingScroll = false;
-  private intersectionObserver?: IntersectionObserver;
 
   columnLayout = computed(() => {
     const width = this.screenWidth();
@@ -402,32 +402,13 @@ export class FeedsComponent implements OnDestroy {
       : $localize`:@@feeds.new-notes:${count}:count: new notes`;
   }
 
-  // Computed signal to check if a feed has actual events to display
-  feedHasEvents = computed(() => {
-    const eventMap = new Map<string, boolean>();
-    this.feeds().forEach(feed => {
-      const events = this.columnEvents().get(feed.id);
-      eventMap.set(feed.id, events !== undefined && events.length > 0);
-    });
-    return eventMap;
-  });
-
-  // Computed signal to check if a feed has completed initial load with no results
-  feedHasNoResults = computed(() => {
-    const resultMap = new Map<string, boolean>();
-    this.feeds().forEach(feed => {
-      const events = this.columnEvents().get(feed.id);
-      const hasEvents = events !== undefined && events.length > 0;
-      const initialLoadComplete = this.feedService.getColumnInitialLoadComplete(feed.id);
-      // Also check if the feed is currently refreshing/loading - don't show "no results" while loading
-      const isRefreshingSignal = this.feedService.getColumnRefreshingState(feed.id);
-      const isRefreshing = isRefreshingSignal?.() ?? false;
-      const isLoadingMoreSignal = this.feedService.getColumnLoadingState(feed.id);
-      const isLoadingMore = isLoadingMoreSignal?.() ?? false;
-      // Only show "no results" when initial load is complete, not currently loading, and no events
-      resultMap.set(feed.id, initialLoadComplete && !isRefreshing && !isLoadingMore && !hasEvents);
-    });
-    return resultMap;
+  readonly feedHasEvents = computed(() => this.visibleEvents().length > 0);
+  readonly feedHasNoResults = computed(() => {
+    const feed = this.currentScrollableFeed();
+    if (!feed || this.feedHasEvents()) return false;
+    return this.feedService.getColumnInitialLoadComplete(feed.id)
+      && !this.feedService.getColumnRefreshingState(feed.id)?.()
+      && !this.feedService.getColumnLoadingState(feed.id)?.();
   });
 
   // Legacy column references - kept for backward compatibility
@@ -530,7 +511,7 @@ export class FeedsComponent implements OnDestroy {
       return [];
     }
 
-    const events = this.allColumnEvents().get(feed.id) ?? this.columnEvents().get(feed.id) ?? [];
+    const events = this.filteredEvents();
     const visibleEventId = this.getFirstVisibleFeedEventId();
     if (!visibleEventId) {
       return events;
@@ -563,22 +544,6 @@ export class FeedsComponent implements OnDestroy {
     return null;
   }
 
-  // Drag state to prevent unnecessary re-renders during column reordering
-  private isDragging = signal(false);
-
-  // Cache to store events during drag operations
-  private _eventCache = new Map<string, Event[]>();
-  private filteredFeedEventsCache = new Map<string, {
-    sourceEvents: Event[];
-    settingsKey: string;
-    filteredEvents: Event[];
-  }>();
-  private renderedFeedEventsCache = new Map<string, {
-    filteredEvents: Event[];
-    renderCount: number;
-    renderedEvents: Event[];
-  }>();
-
   // Virtual list configuration
   INITIAL_RENDER_COUNT = 8;
   RENDER_BATCH_SIZE = 6;
@@ -591,21 +556,9 @@ export class FeedsComponent implements OnDestroy {
   // Track rendered event counts per feed (virtual list)
   renderedEventCounts = signal<Record<string, number>>({});
 
-  feedRenderItems = computed(() => {
-    const renderedEvents = this.columnEvents();
-    const items = new Map<string, FeedRenderItem[]>();
-    const activeFeed = this.activeFeed();
-    const dynamicFeed = this.dynamicFeed();
-
-    if (activeFeed) {
-      items.set(activeFeed.id, this.buildFeedRenderItems(activeFeed, renderedEvents.get(activeFeed.id) || []));
-    }
-
-    if (dynamicFeed) {
-      items.set(dynamicFeed.id, this.buildFeedRenderItems(dynamicFeed, renderedEvents.get(dynamicFeed.id) || []));
-    }
-
-    return items;
+  readonly feedRenderItems = computed(() => {
+    const feed = this.currentScrollableFeed();
+    return feed ? this.buildFeedRenderItems(feed, this.visibleEvents()) : [];
   });
 
   // Scroll detection for network loading more content
@@ -682,52 +635,6 @@ export class FeedsComponent implements OnDestroy {
     });
   }
 
-  private getFeedSettingsCacheKey(feed: FeedConfig): string {
-    return [
-      feed.showReplies ?? false,
-      feed.showReposts ?? true,
-      feed.maxTagsAllowed ?? 'any',
-      feed.hideWordle ?? true,
-      getEffectiveWotMinRank(feed),
-      (feed.kinds || []).join(','),
-    ].join('|');
-  }
-
-  private getFilteredEventsForFeed(feed: FeedConfig, sourceEvents: Event[]): Event[] {
-    const settingsKey = this.getFeedSettingsCacheKey(feed);
-    const cached = this.filteredFeedEventsCache.get(feed.id);
-
-    if (cached?.sourceEvents === sourceEvents && cached.settingsKey === settingsKey) {
-      return cached.filteredEvents;
-    }
-
-    const filteredEvents = this.filterEventsByFeedSettings(sourceEvents, feed);
-    this.filteredFeedEventsCache.set(feed.id, {
-      sourceEvents,
-      settingsKey,
-      filteredEvents,
-    });
-
-    return filteredEvents;
-  }
-
-  private getRenderedEventsForFeed(feedId: string, filteredEvents: Event[], renderCount: number): Event[] {
-    const cached = this.renderedFeedEventsCache.get(feedId);
-
-    if (cached?.filteredEvents === filteredEvents && cached.renderCount === renderCount) {
-      return cached.renderedEvents;
-    }
-
-    const renderedEvents = filteredEvents.slice(0, renderCount);
-    this.renderedFeedEventsCache.set(feedId, {
-      filteredEvents,
-      renderCount,
-      renderedEvents,
-    });
-
-    return renderedEvents;
-  }
-
   private buildFeedRenderItems(feed: FeedConfig, events: Event[]): FeedRenderItem[] {
     const placements = this.featuredFeedCards.getPlacements(feed, events);
     const placementMap = new Map(placements.map(placement => [placement.afterEventId, placement]));
@@ -754,74 +661,38 @@ export class FeedsComponent implements OnDestroy {
     return items;
   }
 
-  // Computed signal for ALL events (in-memory, not rendered)
-  allColumnEvents = computed(() => {
-    const activeFeed = this.activeFeed();
-    const dynFeed = this.dynamicFeed();
-    const isDragging = this.isDragging();
-    const eventsMap = new Map<string, Event[]>();
-
-    // Use dynamic feed if active, otherwise use the regular active feed
-    const feed = dynFeed || activeFeed;
-
-    if (!feed) {
-      this.logger.debug('[allColumnEvents] No active feed');
-      return eventsMap;
-    }
-
-    // Get reactive feed data map from service
-    const feedDataMap = this.feedService.feedDataReactive();
-
-    let events: Event[];
-    if (isDragging) {
-      // During drag operations, use cached events to prevent DOM updates
-      events = this._eventCache.get(feed.id) || [];
-    } else {
-      // Normal operation: get fresh events from reactive service
-      const feedData = feedDataMap.get(feed.id);
-      events = feedData?.events() || [];
-
-      // Update cache for potential drag operations
-      this._eventCache.set(feed.id, events);
-    }
-
-    const rawEventCount = events.length;
-
-    // Filter based on feed-specific settings (each feed has its own kinds, showReplies, showReposts)
-    events = this.getFilteredEventsForFeed(feed, events);
-
-    eventsMap.set(feed.id, events);
-
-    return eventsMap;
+  // Only retain the active column. Angular tracks filter dependencies (including
+  // late trust ranks) and can skip list reconciliation when only the tail changes.
+  private readonly sourceEvents = computed(() => {
+    const feed = this.currentScrollableFeed();
+    return feed ? this.feedService.feedDataReactive().get(feed.id)?.events() : undefined;
   });
 
-  // Computed signal for RENDERED events (virtual list - limited subset)
-  columnEvents = computed(() => {
-    const allEvents = this.allColumnEvents();
-    const renderedCounts = this.renderedEventCounts();
-    const eventsMap = new Map<string, Event[]>();
-
-    allEvents.forEach((events, columnId) => {
-      const renderCount = renderedCounts[columnId] || this.INITIAL_RENDER_COUNT;
-      eventsMap.set(columnId, this.getRenderedEventsForFeed(columnId, events, renderCount));
-    });
-
-    return eventsMap;
+  private readonly filteredEvents = computed(() => {
+    const feed = this.currentScrollableFeed();
+    const events = this.sourceEvents();
+    return feed && events ? this.filterEventsByFeedSettings(events, feed) : [];
   });
 
-  // Helper method to get events for a specific column from the computed signal
+  private readonly visibleEvents = computed(() => {
+    const feed = this.currentScrollableFeed();
+    if (!feed) return [];
+    const count = this.renderedEventCounts()[feed.id] || this.INITIAL_RENDER_COUNT;
+    return this.filteredEvents().slice(0, count);
+  }, {
+    equal: (a, b) => a.length === b.length && a.every((event, i) => event === b[i]),
+  });
+
   getEventsForColumn(columnId: string): Event[] {
-    return this.columnEvents().get(columnId) || [];
+    return this.currentScrollableFeed()?.id === columnId ? this.visibleEvents() : [];
   }
 
-  // Get total event count for a column (for displaying "X of Y" info)
   getTotalEventCount(columnId: string): number {
-    return this.allColumnEvents().get(columnId)?.length || 0;
+    return this.currentScrollableFeed()?.id === columnId ? this.filteredEvents().length : 0;
   }
 
-  // Get rendered event count for a column
   getRenderedEventCount(columnId: string): number {
-    return this.columnEvents().get(columnId)?.length || 0;
+    return this.getEventsForColumn(columnId).length;
   }
 
   // Check if there are more events to render in a column
@@ -842,7 +713,10 @@ export class FeedsComponent implements OnDestroy {
 
   feeds = computed(() => this.feedsCollectionService.feeds());
   activeFeed = computed(() => this.feedsCollectionService.activeFeed());
-  currentScrollableFeed = computed(() => this.dynamicFeed() || this.activeFeed());
+  // List and relay columns handle their own pagination.
+  currentScrollableFeed = computed(() =>
+    this.showListFeed() || this.showRelayFeed() ? null : this.dynamicFeed() || this.activeFeed()
+  );
 
   /** Built-in feeds always shown first in the selector (fixed order). */
   private readonly primaryFeedIds = [
@@ -1000,7 +874,7 @@ export class FeedsComponent implements OnDestroy {
         return;
       }
 
-      const hasEvents = (this.allColumnEvents().get(activeFeed.id)?.length || 0) > 0;
+      const hasEvents = this.getTotalEventCount(activeFeed.id) > 0;
       const initialLoadComplete = this.feedService.getColumnInitialLoadComplete(activeFeed.id);
       const isRefreshing = this.feedService.getColumnRefreshingState(activeFeed.id)?.() ?? false;
 
@@ -1314,7 +1188,7 @@ export class FeedsComponent implements OnDestroy {
     effect(() => {
       const pendingCount = this.activeFeedPendingCount();
       const scrolledToTop = this.feedsScrolledToTop();
-      const feed = this.activeFeed();
+      const feed = this.currentScrollableFeed();
       const feedsVisible = this.panelNav.showFeeds();
       const userHasScrolled = this.userHasScrolledAway();
 
@@ -1362,23 +1236,28 @@ export class FeedsComponent implements OnDestroy {
       });
     });
 
-    // Set up scroll listeners for the active feed
-    effect(() => {
-      const activeFeed = this.currentScrollableFeed();
+    // Keep high-frequency scroll events out of Angular template change detection.
+    afterRenderEffect(onCleanup => {
+      const container = this.columnsContainer.nativeElement;
+      const onScroll = () => this.onColumnsScroll(container);
+      container.addEventListener('scroll', onScroll, { passive: true });
+      onCleanup(() => container.removeEventListener('scroll', onScroll));
+    });
 
-      // Set up scroll listeners whenever an active feed exists (also in guest mode)
-      if (!activeFeed) {
-        return;
-      }
+    // The sentinel may arrive long after the first render or be replaced on refresh.
+    afterRenderEffect(onCleanup => {
+      const feed = this.currentScrollableFeed();
+      const trigger = this.loadMoreTrigger()?.nativeElement;
+      if (!feed || !trigger || typeof IntersectionObserver === 'undefined') return;
 
-      if (this.layoutService.isBrowser()) {
-        // Wait for feed content to be rendered before setting up observers
-        setTimeout(() => {
-          this.cleanupScrollListener();
-          // Set up IntersectionObserver for network-page fetches at end of list
-          this.setupIntersectionObserver();
-        }, 500);
-      }
+      const root = this.columnsContainer.nativeElement;
+      const observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting) && this.currentScrollableFeed()?.id === feed.id) {
+          void this.maybeAutoLoadMore(feed.id, root, true);
+        }
+      }, { root, rootMargin: '0px 0px 400px 0px' });
+      observer.observe(trigger);
+      onCleanup(() => observer.disconnect());
     });
   }
 
@@ -1394,54 +1273,6 @@ export class FeedsComponent implements OnDestroy {
     if (this.fillDebounceTimeout) {
       clearTimeout(this.fillDebounceTimeout);
       this.fillDebounceTimeout = null;
-    }
-  }
-
-  /**
-   * Set up IntersectionObserver to trigger network page fetches when the
-   * end-of-list sentinel comes into view.  Rendering of cached events is
-   * handled purely by the scroll listener via fillRenderedEvents().
-   */
-  private setupIntersectionObserver(): void {
-    // Clean up existing observer
-    this.intersectionObserver?.disconnect();
-
-    // columnsContainer is the real scroll container (overflow-y: auto).
-    // Using it as root ensures the IntersectionObserver fires relative to the
-    // actual scrollport, not the document viewport.
-    const scrollRoot = this.columnsContainer?.nativeElement ?? null;
-    if (!scrollRoot) {
-      return;
-    }
-
-    const options: IntersectionObserverInit = {
-      root: scrollRoot,
-      rootMargin: '0px 0px 400px 0px',
-      threshold: 0,
-    };
-
-    this.intersectionObserver = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (!entry.isIntersecting) {
-          return;
-        }
-        const activeFeed = this.currentScrollableFeed();
-        if (activeFeed) {
-          void this.maybeAutoLoadMore(activeFeed.id, scrollRoot, true);
-        }
-      });
-    }, options);
-
-    this.observeLoadMoreTrigger();
-  }
-
-  /**
-   * Start observing the load more trigger element.
-   */
-  private observeLoadMoreTrigger(): void {
-    if (this.intersectionObserver && this.loadMoreTrigger?.nativeElement) {
-      this.intersectionObserver.unobserve(this.loadMoreTrigger.nativeElement);
-      this.intersectionObserver.observe(this.loadMoreTrigger.nativeElement);
     }
   }
 
@@ -1580,7 +1411,9 @@ export class FeedsComponent implements OnDestroy {
   scrollToTop(): void {
     // Scroll the feeds' own container to top
     if (this.columnsContainer?.nativeElement) {
-      this.columnsContainer.nativeElement.scrollTo({ top: 0, behavior: 'smooth' });
+      // Mobile WebKit can interrupt animated scrolls as offscreen notes are restored.
+      const animate = window.matchMedia('(pointer: fine) and (prefers-reduced-motion: no-preference)').matches;
+      this.columnsContainer.nativeElement.scrollTo({ top: 0, behavior: animate ? 'smooth' : 'instant' });
       // Also reset the header to visible
       this.headerHidden.set(false);
     }
@@ -1594,11 +1427,11 @@ export class FeedsComponent implements OnDestroy {
   private resetFeedScrollToTop(): void {
     const container = this.columnsContainer?.nativeElement;
     if (container) {
-      container.scrollTop = 0;
+      container.scrollTo({ top: 0, behavior: 'instant' });
     }
 
     // Reset scroll-related state so the new feed starts in a clean state.
-    this.feedsScrollTop.set(0);
+    this.feedsScrolledToTop.set(true);
     this.lastScrollTop = 0;
     this.headerHidden.set(false);
     this.userHasScrolledAway.set(false);
@@ -1609,17 +1442,14 @@ export class FeedsComponent implements OnDestroy {
    * Handle scroll on columns container and sync fixed scrollbar
    * Feeds has its own scroll container to preserve position when navigating away
    */
-  onColumnsScroll(event: globalThis.Event): void {
+  private onColumnsScroll(container: HTMLElement): void {
     if (this.isSyncingScroll) return;
-
-    const container = event.target as HTMLElement | null;
-    if (!container) return;
 
     const scrollTop = container.scrollTop;
     const scrollDelta = scrollTop - this.lastScrollTop;
 
     // Track feeds' own scroll position for scroll-to-top button
-    this.feedsScrollTop.set(scrollTop);
+    this.feedsScrolledToTop.set(scrollTop < 100);
 
     // Mark that the user has scrolled away from top at least once.
     if (scrollTop >= 100 && !this.userHasScrolledAway()) {
@@ -1644,7 +1474,7 @@ export class FeedsComponent implements OnDestroy {
     const activeFeed = this.currentScrollableFeed();
     if (activeFeed) {
       this.fillRenderedEvents(activeFeed.id, container);
-      this.scheduleFillCheck(activeFeed.id);
+      if (this.hasMoreEventsToRender(activeFeed.id)) this.scheduleFillCheck(activeFeed.id);
       void this.maybeAutoLoadMore(activeFeed.id, container);
     }
 
@@ -2166,13 +1996,7 @@ export class FeedsComponent implements OnDestroy {
     // Scroll to the top to show the new posts
     // The scroll container is .columns-container (referenced by columnsContainer ViewChild)
     // Use requestAnimationFrame to ensure the DOM has been updated before scrolling
-    requestAnimationFrame(() => {
-      if (this.columnsContainer?.nativeElement) {
-        this.columnsContainer.nativeElement.scrollTo({ top: 0, behavior: 'smooth' });
-        // Also reset the header to visible
-        this.headerHidden.set(false);
-      }
-    });
+    requestAnimationFrame(() => this.scrollToTop());
 
     if (pendingCount > 0) {
       this.notificationService.notify(`Loaded ${pendingCount} new ${pendingCount === 1 ? 'post' : 'posts'}`);
@@ -2233,9 +2057,6 @@ export class FeedsComponent implements OnDestroy {
 
     // Clean up scroll listeners
     this.cleanupScrollListener();
-
-    // Clean up IntersectionObserver
-    this.intersectionObserver?.disconnect();
 
     // Clean up ResizeObserver for feed tabs
     this.feedTabsResizeObserver?.disconnect();

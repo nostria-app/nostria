@@ -7,7 +7,9 @@ import {
   ChangeDetectionStrategy,
   OnDestroy,
   ElementRef,
-  ViewChild,
+  viewChild,
+  afterRenderEffect,
+  untracked,
   input,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -21,7 +23,7 @@ import { SharedRelayService } from '../../../services/relays/shared-relay';
 import { AccountRelayService } from '../../../services/relays/account-relay';
 import { DatabaseService } from '../../../services/database.service';
 import { TrustService } from '../../../services/trust.service';
-import { Event } from 'nostr-tools';
+import { Event, Filter } from 'nostr-tools';
 import { getEffectiveMaxTagsAllowed, MaxFeedTagsAllowed } from '../../../services/local-settings.service';
 
 const PAGE_SIZE = 10;
@@ -97,7 +99,7 @@ export interface ListFeedData {
         } @else {
           <div class="list-events">
             @for (event of displayedEvents(); track event.id) {
-              <app-event [event]="event" [inFeedsPanel]="true"></app-event>
+              <app-event [event]="event" [inFeedsPanel]="true" [attr.data-feed-event-id]="event.id" />
             }
 
             @if (hasMore()) {
@@ -133,30 +135,20 @@ export class ListColumnComponent implements OnDestroy {
   // Input for the list data
   listData = input<ListFeedData | null>(null);
 
-  // Track the current list dTag to detect changes
-  private currentListDTag = '';
-  // Track previous mentionedMode to detect changes
-  private previousMentionedMode = false;
-  private previousKindsKey = '';
+  private generation = 0;
+  private readonly queryKinds = computed(() => {
+    const kinds = this.filterKinds();
+    return kinds.length ? [...new Set(kinds)].sort((a, b) => a - b) : [1, 6, 16, 1111, 30023];
+  }, { equal: (a, b) => a.length === b.length && a.every((kind, i) => kind === b[i]) });
 
   // Pagination cursor for mentioned mode (oldest event timestamp)
   private mentionedUntilCursor = signal<number | null>(null);
   // Whether more mentioned events can potentially be fetched from relays
   private mentionedHasMore = signal(true);
-  // Guard against concurrent relay fetches
-  private isFetchingMoreMentioned = false;
   // Count consecutive fetches that returned no new events, to stop pagination
   private mentionedEmptyFetchCount = 0;
 
-  private loadMoreTriggerElement?: HTMLDivElement;
-
-  @ViewChild('loadMoreTrigger')
-  set loadMoreTrigger(element: ElementRef<HTMLDivElement> | undefined) {
-    if (element?.nativeElement) {
-      this.loadMoreTriggerElement = element.nativeElement;
-      this.observeLoadMoreTrigger();
-    }
-  }
+  private readonly loadMoreTrigger = viewChild<ElementRef<HTMLDivElement>>('loadMoreTrigger');
 
   // Filter inputs from parent
   showReplies = input(false);
@@ -183,7 +175,6 @@ export class ListColumnComponent implements OnDestroy {
   // Events
   private allEvents = signal<Event[]>([]);
   private displayCount = signal(PAGE_SIZE);
-  private intersectionObserver?: IntersectionObserver;
 
   // Filtered events based on settings
   private filteredEvents = computed(() => {
@@ -251,144 +242,91 @@ export class ListColumnComponent implements OnDestroy {
   });
 
   constructor() {
-    // Load events when list data or mentionedMode changes.
-    // IMPORTANT: Only call loadEventsFromList when the list or mode actually changed.
-    // Without this guard, signal writes inside loadEventsFromList (isLoading, allEvents, etc.)
-    // could cause the effect to re-trigger in an infinite loop.
     effect(() => {
       const data = this.listData();
       const mentioned = this.mentionedMode();
-      const kindsKey = this.getKindsKey(this.filterKinds());
-      if (data && data.pubkeys.length > 0) {
-        // Only load when the list or mode actually changed
-        if (
-          this.currentListDTag !== data.dTag
-          || this.previousMentionedMode !== mentioned
-          || this.previousKindsKey !== kindsKey
-        ) {
-          // Clear existing events immediately when switching lists or modes
-          this.allEvents.set([]);
-          this.displayCount.set(PAGE_SIZE);
-          this.mentionedUntilCursor.set(null);
-          this.mentionedHasMore.set(true);
-          this.isFetchingMoreMentioned = false;
-          this.mentionedEmptyFetchCount = 0;
-          this.currentListDTag = data.dTag;
-          this.previousMentionedMode = mentioned;
-          this.previousKindsKey = kindsKey;
-          this.loadEventsFromList(data, mentioned);
-        }
-      } else {
+      const kinds = this.queryKinds();
+      untracked(() => {
         this.allEvents.set([]);
-        this.displayCount.set(PAGE_SIZE);
-        this.currentListDTag = '';
-        this.previousKindsKey = kindsKey;
-      }
+        void this.loadEventsFromList(data, mentioned, kinds);
+      });
+    });
+
+    // Reobserve after a page renders, even if the trigger never left the viewport.
+    afterRenderEffect(onCleanup => {
+      const trigger = this.loadMoreTrigger()?.nativeElement;
+      if (!trigger || !this.hasMore() || this.isLoading() || this.isLoadingMore()) return;
+      const observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) this.loadMore();
+      }, { root: trigger.closest('.columns-container'), rootMargin: '200px' });
+      observer.observe(trigger);
+      onCleanup(() => observer.disconnect());
     });
   }
 
   ngOnDestroy(): void {
-    this.intersectionObserver?.disconnect();
+    this.generation++;
   }
 
-  private observeLoadMoreTrigger(): void {
-    if (this.intersectionObserver) {
-      this.intersectionObserver.disconnect();
-    }
-
-    this.intersectionObserver = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (entry?.isIntersecting && this.hasMore() && !this.isLoadingMore()) {
-          this.loadMore();
-        }
-      },
-      { rootMargin: '200px' }
-    );
-
-    if (this.loadMoreTriggerElement) {
-      this.intersectionObserver.observe(this.loadMoreTriggerElement);
-    }
-  }
-
-  /**
-   * Load events from users in the list
-   * First loads from local database for instant display, then fetches from relays
-   * @param mentioned When true, query for events mentioning the pubkeys (#p tag) instead of authored by them
-   */
-  private async loadEventsFromList(data: ListFeedData, mentioned: boolean): Promise<void> {
-    this.isLoading.set(true);
+  private async loadEventsFromList(
+    data: ListFeedData | null, mentioned: boolean, kinds: number[], refresh = false,
+  ): Promise<void> {
+    const generation = ++this.generation;
+    const pubkeys = data?.pubkeys ?? [];
+    this.displayCount.set(PAGE_SIZE);
+    this.mentionedUntilCursor.set(null);
+    this.mentionedHasMore.set(mentioned && pubkeys.length > 0);
+    this.mentionedEmptyFetchCount = 0;
+    this.isLoadingMore.set(false);
+    this.isLoadingFromRelays.set(false);
+    this.isLoading.set(pubkeys.length > 0);
+    this.isRefreshing.set(refresh && pubkeys.length > 0);
     this.error.set(null);
-
-    const { pubkeys } = data;
-    const modeLabel = mentioned ? 'mentioned by' : 'authored by';
-    this.logger.info(`[ListColumn] Loading events ${modeLabel} ${pubkeys.length} users from list "${data.title}"`);
+    if (!pubkeys.length) return;
 
     try {
       if (mentioned) {
-        // Mentioned mode: query account relays for events with #p tags
-        // No local database query since we index by author, not by tags
         this.isLoadingFromRelays.set(true);
-        try {
-          const count = await this.loadMentionedEventsFromRelays(pubkeys);
-          if (count === 0) {
-            this.mentionedHasMore.set(false);
-          }
-        } finally {
-          this.isLoadingFromRelays.set(false);
-        }
-      } else {
-        // Authored mode (default): query by author pubkeys
-        // Step 1: Load cached events from database immediately
-        const cachedEvents = await this.loadEventsFromDatabase(pubkeys);
-        if (cachedEvents.length > 0) {
-          this.logger.info(`[ListColumn] Loaded ${cachedEvents.length} cached events from database`);
-          this.updateEventsState(cachedEvents);
-        }
+        const count = await this.loadMentionedEventsFromRelays(pubkeys, generation);
+        if (generation === this.generation && count === 0) this.mentionedHasMore.set(false);
+        return;
+      }
 
-        // Step 2: Fetch fresh events from relays in the background
-        this.isLoadingFromRelays.set(true);
+      // Each indexed read already fans out across all authors. Show cached notes
+      // first without opening transactions for every kind at once.
+      const loaded = new Map<string, Event>();
+      for (const kind of kinds) {
         try {
-          await this.loadEventsFromRelays(pubkeys, cachedEvents);
-        } finally {
-          this.isLoadingFromRelays.set(false);
+          const cached = await this.database.getEventsByPubkeyAndKind(pubkeys, kind);
+          if (generation !== this.generation) return;
+          this.mergeEvents(loaded, cached);
+        } catch (err) {
+          if (generation !== this.generation) return;
+          this.logger.debug(`[ListColumn] Failed to load kind ${kind} from database:`, err);
         }
       }
+      this.isLoadingFromRelays.set(true);
+      await this.loadEventsFromRelays(pubkeys, kinds, loaded, generation);
     } catch (err) {
+      if (generation !== this.generation) return;
       this.logger.error('[ListColumn] Error loading events:', err);
       this.error.set('Failed to load events from list');
     } finally {
-      this.isLoading.set(false);
-    }
-  }
-
-  /**
-   * Load events from local database for the given pubkeys
-   */
-  private async loadEventsFromDatabase(pubkeys: string[]): Promise<Event[]> {
-    const allCachedEvents: Event[] = [];
-    const kinds = this.getQueryKinds();
-
-    for (const kind of kinds) {
-      try {
-        const events = await this.database.getEventsByPubkeyAndKind(pubkeys, kind);
-        allCachedEvents.push(...events);
-      } catch (err) {
-        this.logger.debug(`[ListColumn] Failed to load kind ${kind} from database:`, err);
+      if (generation === this.generation) {
+        this.isLoadingFromRelays.set(false);
+        this.isLoading.set(false);
+        this.isRefreshing.set(false);
       }
     }
-
-    return allCachedEvents;
   }
 
   /**
    * Fetch events from relays using the outbox model
    */
-  private async loadEventsFromRelays(pubkeys: string[], existingEvents: Event[]): Promise<void> {
-    const allLoadedEvents: Event[] = [...existingEvents];
+  private async loadEventsFromRelays(
+    pubkeys: string[], kinds: number[], loaded: Map<string, Event>, generation: number,
+  ): Promise<void> {
     const eventsPerUser = 15;
-    const kinds = this.getQueryKinds();
-
     // Process users in parallel batches to avoid overwhelming relays
     const batchSize = 10;
     for (let i = 0; i < pubkeys.length; i += batchSize) {
@@ -410,15 +348,9 @@ export class ListColumnComponent implements OnDestroy {
       });
 
       const batchResults = await Promise.all(batchPromises);
-      batchResults.forEach(events => {
-        allLoadedEvents.push(...events);
-      });
-
-      // Update UI incrementally after each batch
-      this.updateEventsState(allLoadedEvents);
+      if (generation !== this.generation) return;
+      this.mergeEvents(loaded, batchResults.flat());
     }
-
-    this.logger.info(`[ListColumn] Loaded ${allLoadedEvents.length} total events from list`);
   }
 
   /**
@@ -430,10 +362,11 @@ export class ListColumnComponent implements OnDestroy {
    * @param until Optional cursor: only fetch events older than this timestamp
    * @returns The number of new (previously unseen) events fetched
    */
-  private async loadMentionedEventsFromRelays(pubkeys: string[], until?: number): Promise<number> {
-    const existingIds = new Set(this.allEvents().map(e => e.id));
-    const allLoadedEvents: Event[] = [...this.allEvents()];
-    const kinds = this.getQueryKinds();
+  private async loadMentionedEventsFromRelays(
+    pubkeys: string[], generation: number, until?: number,
+  ): Promise<number> {
+    const loaded = new Map(this.allEvents().map(event => [event.id, event]));
+    const kinds = this.queryKinds();
     const batchSize = 10;
     let newEventCount = 0;
     // Track the oldest timestamp from THIS fetch (not the global pool)
@@ -444,35 +377,29 @@ export class ListColumnComponent implements OnDestroy {
       const batch = pubkeys.slice(i, i + batchSize);
 
       try {
-        const filter: Record<string, unknown> = {
+        const filter: Filter = {
           kinds,
           '#p': batch,
           limit: batch.length * 15,
         };
         if (until !== undefined) {
-          filter['until'] = until - 1; // exclusive: fetch strictly older
+          filter.until = until - 1; // exclusive: fetch strictly older
         }
 
-        const events = await this.accountRelay.getMany(filter as any, { timeout: 8000 });
+        const events = await this.accountRelay.getMany(filter, { timeout: 8000 });
+        if (generation !== this.generation) return 0;
 
         for (const event of events) {
           // Track oldest from this fetch regardless of duplication
           if (oldestInThisFetch === null || event.created_at < oldestInThisFetch) {
             oldestInThisFetch = event.created_at;
           }
-
-          if (!existingIds.has(event.id)) {
-            existingIds.add(event.id);
-            allLoadedEvents.push(event);
-            newEventCount++;
-          }
         }
+        newEventCount += this.mergeEvents(loaded, events);
       } catch (err) {
+        if (generation !== this.generation) return 0;
         this.logger.debug(`[ListColumn] Failed to fetch mentioned events for batch ${i / batchSize}:`, err);
       }
-
-      // Update UI incrementally after each batch
-      this.updateEventsState(allLoadedEvents);
     }
 
     // Advance the cursor based on what the relay returned in THIS fetch,
@@ -481,54 +408,30 @@ export class ListColumnComponent implements OnDestroy {
       this.mentionedUntilCursor.set(oldestInThisFetch);
     }
 
-    this.logger.info(`[ListColumn] Loaded ${newEventCount} new mentioned events (${allLoadedEvents.length} total)`);
     return newEventCount;
   }
 
-  private updateEventsState(events: Event[]): void {
-    // Sort by created_at descending and deduplicate by event ID
-    const seen = new Set<string>();
-    const uniqueEvents = events
-      .filter(event => {
-        if (seen.has(event.id)) return false;
-        seen.add(event.id);
-        return true;
-      })
-      .sort((a, b) => b.created_at - a.created_at);
-
-    this.allEvents.set(uniqueEvents);
-  }
-
-  private getQueryKinds(): number[] {
-    const kinds = this.filterKinds();
-    return kinds.length > 0 ? [...new Set(kinds)] : [1, 1111, 6, 16, 30023];
-  }
-
-  private getKindsKey(kinds: number[]): string {
-    return [...kinds].sort((a, b) => a - b).join(',');
+  private mergeEvents(loaded: Map<string, Event>, events: Event[]): number {
+    const previousSize = loaded.size;
+    for (const event of events) loaded.set(event.id, event);
+    if (loaded.size !== previousSize) {
+      this.allEvents.set([...loaded.values()].sort((a, b) => b.created_at - a.created_at));
+    }
+    return loaded.size - previousSize;
   }
 
   async refresh(): Promise<void> {
-    const data = this.listData();
-    if (!data) return;
-
-    this.isRefreshing.set(true);
-    this.displayCount.set(PAGE_SIZE);
-
-    try {
-      await this.loadEventsFromList(data, this.mentionedMode());
-    } finally {
-      this.isRefreshing.set(false);
-    }
+    await this.loadEventsFromList(this.listData(), this.mentionedMode(), this.queryKinds(), true);
   }
 
   loadMore(): void {
+    if (this.isLoadingMore()) return;
     const localHasMore = this.displayCount() < this.filteredEvents().length;
 
     if (localHasMore) {
       // Still have locally loaded events to show
       this.displayCount.update(count => count + PAGE_SIZE);
-    } else if (this.mentionedMode() && this.mentionedHasMore() && !this.isFetchingMoreMentioned) {
+    } else if (this.mentionedMode() && this.mentionedHasMore() && !this.isLoading()) {
       // In mentioned mode with all local events displayed — fetch the next page from relays
       this.fetchNextMentionedPage();
     }
@@ -537,19 +440,18 @@ export class ListColumnComponent implements OnDestroy {
   /**
    * Fetch the next page of mentioned events using time-based cursor pagination.
    * Uses the oldest event's timestamp as the `until` parameter.
-   * After fetching, shows all loaded events and re-checks if the scroll trigger
-   * is still visible to chain further fetches for continuous scrolling.
    */
   private async fetchNextMentionedPage(): Promise<void> {
     const data = this.listData();
     if (!data || data.pubkeys.length === 0) return;
 
-    this.isFetchingMoreMentioned = true;
+    const generation = this.generation;
     this.isLoadingMore.set(true);
 
     try {
       const cursor = this.mentionedUntilCursor();
-      const newEvents = await this.loadMentionedEventsFromRelays(data.pubkeys, cursor ?? undefined);
+      const newEvents = await this.loadMentionedEventsFromRelays(data.pubkeys, generation, cursor ?? undefined);
+      if (generation !== this.generation) return;
 
       if (newEvents === 0) {
         this.mentionedEmptyFetchCount++;
@@ -560,36 +462,12 @@ export class ListColumnComponent implements OnDestroy {
         }
       } else {
         this.mentionedEmptyFetchCount = 0;
-        // Show all loaded events (they were just fetched on demand, no reason to hide them)
-        this.displayCount.set(this.filteredEvents().length);
+        this.displayCount.update(count => count + PAGE_SIZE);
       }
     } catch (err) {
       this.logger.error('[ListColumn] Error fetching next mentioned page:', err);
     } finally {
-      this.isLoadingMore.set(false);
-      this.isFetchingMoreMentioned = false;
-
-      // The IntersectionObserver won't re-fire if the trigger element stayed in the
-      // viewport during the async fetch. Manually check and chain another fetch.
-      this.checkLoadMoreTriggerVisibility();
-    }
-  }
-
-  /**
-   * Manually check if the load-more trigger element is currently visible in the viewport.
-   * If it is and we still have more to load, trigger another loadMore() call.
-   * This bridges the gap where the IntersectionObserver won't re-fire because the
-   * trigger element never left/re-entered the viewport during an async fetch.
-   */
-  private checkLoadMoreTriggerVisibility(): void {
-    if (!this.loadMoreTriggerElement || !this.hasMore() || this.isLoadingMore()) return;
-
-    const rect = this.loadMoreTriggerElement.getBoundingClientRect();
-    const viewportHeight = window.innerHeight;
-
-    // Check if the trigger is within the viewport + 200px margin (matching the observer's rootMargin)
-    if (rect.top < viewportHeight + 200) {
-      this.loadMore();
+      if (generation === this.generation) this.isLoadingMore.set(false);
     }
   }
 }

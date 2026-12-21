@@ -168,7 +168,7 @@
 
   <!-- Content Area -->
   <div class="column-items">
-    @if (isLoading() && !isRefreshing()) {
+    @if (isLoading() && !hasEvents() && !isRefreshing()) {
     <!-- Loading skeleton -->
     <div class="column-skeleton-items">
       @for (item of [1, 2, 3, 4, 5]; track $index) {
@@ -227,13 +227,13 @@
     } @else if (hasEvents()) {
     <!-- Events list -->
     @for (event of displayedEvents(); track event.id) {
-    <app-event [event]="event"></app-event>
+    <app-event [event]="event" [inFeedsPanel]="true" [attr.data-feed-event-id]="event.id" />
     }
 
     <!-- Load more trigger -->
     @if (hasMore()) {
     <div #loadMoreTrigger class="load-more-trigger"></div>
-    } @else if (displayedEvents().length > 0) {
+    } @else if (!isLoading()) {
     <div class="end-of-feed">
       <mat-icon>celebration</mat-icon>
       <p>🎉 You've reached the end!</p>

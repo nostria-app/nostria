@@ -92,7 +92,7 @@
       </a>
 
       <!-- NPUB section - only shown in appropriate views -->
-      @if (view() === 'list' || view() === 'details' || view() === 'grid') {
+      @if ((view() === 'list' && profile()?.data) || view() === 'details' || view() === 'grid') {
       <a [attr.href]="disableLink() ? null : profileUrl()" class="user-profile-npub-link"
         (click)="onProfileClick($event)">
         <div class="user-profile-npub">

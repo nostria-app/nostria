@@ -3,9 +3,10 @@ import { test as base } from '../fixtures';
 import { TestAuthHelper } from '../helpers/auth';
 
 // Use a disposable account and only the events seeded by this test.
-export const test = base.extend<{ relayEvents: Event[] }>({
+export const test = base.extend<{ relayEvents: Event[]; holdFeedOpen: boolean }>({
   relayEvents: async ({}, use) => use([]),
-  authenticatedPage: async ({ page, relayEvents }, use) => {
+  holdFeedOpen: [false, { option: true }],
+  authenticatedPage: async ({ page, relayEvents, holdFeedOpen }, use) => {
     const key = generateSecretKey();
     const auth = new TestAuthHelper(nip19.nsecEncode(key));
     await auth.injectAuth(page);
@@ -23,6 +24,9 @@ export const test = base.extend<{ relayEvents: Event[] }>({
         for (const event of relayEvents) {
           if (matchFilters(filters, event)) socket.send(JSON.stringify(['EVENT', id, event]));
         }
+        if (holdFeedOpen && filters.some(filter =>
+          filter.kinds?.includes(1) && !filter.authors && !filter['#e'] && !filter['#q']
+        )) return;
         socket.send(JSON.stringify(['EOSE', id]));
       });
     });

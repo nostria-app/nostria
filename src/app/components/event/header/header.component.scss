@@ -1,3 +1,11 @@
+:host(.feed-author) mat-card-header {
+  padding: 12px 10px 0 16px;
+
+  @container note-card (min-width: 600px) {
+    padding-top: 10px;
+  }
+}
+
 mat-card-header {
   padding-right: 8px;
 

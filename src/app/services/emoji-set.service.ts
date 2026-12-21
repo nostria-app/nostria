@@ -19,6 +19,11 @@ export interface EmojiSetGroup {
   emojis: { shortcode: string; url: string }[];
 }
 
+interface EmojiPreferences {
+  byShortcode: Map<string, string>;
+  groups: EmojiSetGroup[];
+}
+
 @Service()
 export class EmojiSetService implements OnDestroy {
   private readonly data = inject(DataService);
@@ -31,7 +36,10 @@ export class EmojiSetService implements OnDestroy {
   private emojiSetCache = new Map<string, EmojiSet>();
 
   // Cache for user's preferred emoji sets (kind 10030)
-  private userEmojiPreferences = new Map<string, Map<string, string>>();
+  private readonly userEmojiPreferences = new Map<string, {
+    result: Promise<EmojiPreferences>;
+    expires: number;
+  }>();
 
   // Pending requests to prevent duplicate fetches
   private pendingRequests = new Map<string, Promise<EmojiSet | null>>();
@@ -48,6 +56,10 @@ export class EmojiSetService implements OnDestroy {
   constructor() {
     // Clean up cache periodically
     this.cacheCleanupIntervalHandle = setInterval(() => {
+      const now = Date.now();
+      for (const [key, entry] of this.userEmojiPreferences) {
+        if (entry.expires <= now) this.userEmojiPreferences.delete(key);
+      }
       if (this.emojiSetCache.size > 100) {
         this.logger.debug(`Emoji set cache size: ${this.emojiSetCache.size}`);
         // Clear half of the cache if it gets too large
@@ -139,112 +151,62 @@ export class EmojiSetService implements OnDestroy {
     }
   }
 
-  /**
-   * Get user's preferred emoji sets from their kind 10030 list
-   * Fetches from local database first, then from user's relays if not found
-   */
   async getUserEmojiSets(pubkey: string): Promise<Map<string, string>> {
-    // Check cache first
-    if (this.userEmojiPreferences.has(pubkey)) {
-      return this.userEmojiPreferences.get(pubkey)!;
-    }
-
-    try {
-      // Kind 10030 is a replaceable event (10000-19999), not parameterized replaceable
-      // It has no d-tag, just pubkey+kind
-      // Use UserDataService to fetch from database first, then from user's relays if not found
-      const emojiListRecord = await this.userData.getEventByPubkeyAndKind(pubkey, 10030, { save: true });
-
-      if (!emojiListRecord) {
-        // Don't cache empty results - user might install an emoji set later
-        return new Map();
-      }
-
-      const emojiListEvent = emojiListRecord.event;
-      const allEmojis = new Map<string, string>();
-
-      // Process inline emoji tags
-      for (const tag of emojiListEvent.tags) {
-        if (tag[0] === 'emoji' && tag[1] && tag[2]) {
-          allEmojis.set(tag[1], tag[2]);
-        }
-      }
-
-      // Process emoji set references (a tags pointing to kind 30030)
-      const emojiSetRefs = emojiListEvent.tags.filter(tag => tag[0] === 'a' && tag[1]?.startsWith('30030:'));
-
-      for (const ref of emojiSetRefs) {
-        const [kind, refPubkey, identifier] = ref[1].split(':');
-        if (kind === '30030' && refPubkey && identifier) {
-          const emojiSet = await this.getEmojiSet(refPubkey, identifier);
-          if (emojiSet) {
-            // Merge emojis from the set
-            for (const [shortcode, url] of emojiSet.emojis) {
-              // Don't override inline emojis
-              if (!allEmojis.has(shortcode)) {
-                allEmojis.set(shortcode, url);
-              }
-            }
-          } else {
-            this.logger.warn(`Failed to load emoji set: ${ref[1]}`);
-          }
-        }
-      }
-
-      // Cache the result
-      this.userEmojiPreferences.set(pubkey, allEmojis);
-
-      return allEmojis;
-    } catch (error) {
-      this.logger.error('Error fetching user emoji sets:', error);
-      return new Map();
-    }
+    return (await this.getPreferences(pubkey)).byShortcode;
   }
 
-  /**
-   * Get user's emoji sets grouped by set for tabbed display.
-   * Returns inline emojis as "My Emojis" plus each referenced kind 30030 set.
-   */
   async getUserEmojiSetsGrouped(pubkey: string): Promise<EmojiSetGroup[]> {
-    try {
-      const emojiListRecord = await this.userData.getEventByPubkeyAndKind(pubkey, 10030, { save: true });
+    return (await this.getPreferences(pubkey)).groups;
+  }
 
-      if (!emojiListRecord) {
-        return [];
-      }
+  // All reaction buttons in a feed share the same in-flight NIP-51 request,
+  // including the common case where the account has no emoji preferences.
+  private getPreferences(pubkey: string): Promise<EmojiPreferences> {
+    const cached = this.userEmojiPreferences.get(pubkey);
+    if (cached && cached.expires > Date.now()) return cached.result;
 
-      const emojiListEvent = emojiListRecord.event;
-      const sets: EmojiSetGroup[] = [];
+    const result = this.loadPreferences(pubkey).catch(error => {
+      this.logger.error('Error fetching user emoji sets:', error);
+      return { byShortcode: new Map<string, string>(), groups: [] };
+    });
+    const entry = { result, expires: Infinity };
+    this.userEmojiPreferences.set(pubkey, entry);
+    result.then(preferences => {
+      entry.expires = Date.now() + (preferences.groups.length ? 300_000 : 30_000);
+    });
+    return result;
+  }
 
-      // Inline emojis as "My Emojis"
-      const inlineEmojis: { shortcode: string; url: string }[] = [];
-      for (const tag of emojiListEvent.tags) {
-        if (tag[0] === 'emoji' && tag[1] && tag[2]) {
-          inlineEmojis.push({ shortcode: tag[1], url: tag[2] });
-        }
-      }
-      if (inlineEmojis.length > 0) {
-        sets.push({ id: 'inline', title: 'My Emojis', emojis: inlineEmojis });
-      }
+  private async loadPreferences(pubkey: string): Promise<EmojiPreferences> {
+    const record = await this.userData.getEventByPubkeyAndKind(pubkey, 10030, { save: true });
+    const groups: EmojiSetGroup[] = [];
+    const byShortcode = new Map<string, string>();
+    if (!record) return { groups, byShortcode };
 
-      // Emoji set references (a tags pointing to kind 30030)
-      const emojiSetRefs = emojiListEvent.tags.filter(tag => tag[0] === 'a' && tag[1]?.startsWith('30030:'));
-      for (const ref of emojiSetRefs) {
-        const [kind, refPubkey, identifier] = ref[1].split(':');
-        if (kind === '30030' && refPubkey && identifier) {
-          const emojiSet = await this.getEmojiSet(refPubkey, identifier);
-          if (emojiSet) {
-            const emojis = Array.from(emojiSet.emojis.entries()).map(([shortcode, url]) => ({ shortcode, url }));
-            sets.push({ id: emojiSet.id, title: emojiSet.title, emojis });
-          }
-        }
-      }
-
-      return sets;
-    } catch (error) {
-      this.logger.error('Failed to load emoji sets grouped:', error);
-      return [];
+    for (const [tag, shortcode, url] of record.event.tags) {
+      if (tag === 'emoji' && shortcode && url) byShortcode.set(shortcode, url);
     }
+    if (byShortcode.size) {
+      const emojis = Array.from(byShortcode, ([shortcode, url]) => ({ shortcode, url }));
+      groups.push({ id: 'inline', title: 'My Emojis', emojis });
+    }
+
+    const seen = new Set<string>();
+    for (const [tag, address] of record.event.tags) {
+      if (tag !== 'a' || !address?.startsWith('30030:') || seen.has(address)) continue;
+      seen.add(address);
+      const [, author, ...parts] = address.split(':');
+      const identifier = parts.join(':');
+      if (!author || !identifier) continue;
+      const set = await this.getEmojiSet(author, identifier);
+      if (!set) continue;
+      const emojis = Array.from(set.emojis, ([shortcode, url]) => ({ shortcode, url }));
+      groups.push({ id: set.id, title: set.title, emojis });
+      for (const [shortcode, url] of set.emojis) {
+        if (!byShortcode.has(shortcode)) byShortcode.set(shortcode, url);
+      }
+    }
+    return { groups, byShortcode };
   }
 
   /**
@@ -252,24 +214,10 @@ export class EmojiSetService implements OnDestroy {
    * Returns the address string if the emoji belongs to a known set, or undefined.
    */
   async getEmojiSetAddressForShortcode(userPubkey: string, shortcode: string): Promise<string | undefined> {
-    try {
-      const emojiListRecord = await this.userData.getEventByPubkeyAndKind(userPubkey, 10030, { save: true });
-      if (!emojiListRecord) return undefined;
-
-      const emojiSetRefs = emojiListRecord.event.tags.filter(tag => tag[0] === 'a' && tag[1]?.startsWith('30030:'));
-      for (const ref of emojiSetRefs) {
-        const [kind, refPubkey, identifier] = ref[1].split(':');
-        if (kind === '30030' && refPubkey && identifier) {
-          const emojiSet = await this.getEmojiSet(refPubkey, identifier);
-          if (emojiSet?.emojis.has(shortcode)) {
-            return ref[1];
-          }
-        }
-      }
-      return undefined;
-    } catch {
-      return undefined;
-    }
+    const { groups } = await this.getPreferences(userPubkey);
+    return groups.find(group =>
+      group.id !== 'inline' && group.emojis.some(emoji => emoji.shortcode === shortcode)
+    )?.id;
   }
 
   /**

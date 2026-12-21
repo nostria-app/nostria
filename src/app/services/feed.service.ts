@@ -1817,6 +1817,7 @@ export class FeedService {
    */
   async loadMoreFollowingEvents(feedData: FeedItem): Promise<boolean> {
     try {
+      if (this.appendFollowingHistory(feedData)) return true;
       const kinds = feedData.filter?.kinds || [1];
 
       // Check if there are more events to load
@@ -1889,6 +1890,31 @@ export class FeedService {
       // Save to cache
       this.saveCachedEvents(feedData.feed.id, mergedEvents);
     }
+  }
+
+  // A fast cache or relay can supply only the first few notes. Later batches
+  // older than the last row can be appended without moving anything on screen.
+  // Only queue items that would change the reader's position.
+  private appendFollowingHistory(feedData: FeedItem, incoming: Event[] = []): boolean {
+    const current = feedData.events();
+    const pending = feedData.pendingEvents?.() ?? [];
+    const oldest = current.at(-1)?.created_at ?? Infinity;
+    const candidates = incoming.length ? [...pending, ...incoming] : pending;
+    const history = candidates.filter(event => event.created_at <= oldest);
+    if (history.length || incoming.length) {
+      feedData.pendingEvents?.set(this.limitPendingEvents(
+        candidates.filter(event => event.created_at > oldest)
+      ));
+    }
+    if (!history.length) return false;
+
+    const existingIds = new Set(current.map(event => event.id));
+    const additions = history.filter(event => !existingIds.has(event.id));
+    if (!additions.length) return false;
+    const merged = this.limitDisplayedEvents([...current, ...additions]);
+    if (merged.length === current.length) return false;
+    feedData.events.set(merged);
+    return true;
   }
 
   private getFollowingFeedEventCount(feedData: FeedItem): number {
@@ -2039,39 +2065,9 @@ export class FeedService {
       e => !existingIds.has(e.id) && !pendingIds.has(e.id)
     );
 
-    if (unprocessedEvents.length > 0) {
-      if (existingEvents.length > 0) {
-        // User has cached events displayed - queue ALL unprocessed events to pending.
-        // Do NOT try to "fill gaps" by merging older events directly, as this causes
-        // visible UI jumps when the feed service's and FollowingDataService's caches differ.
-        feedData.pendingEvents?.update((pending: Event[]) => {
-          const currentPendingIds = new Set(pending.map(e => e.id));
-          const newPending = [...pending];
-          for (const event of unprocessedEvents) {
-            if (!currentPendingIds.has(event.id)) {
-              newPending.push(event);
-            }
-          }
-          return this.limitPendingEvents(newPending);
-        });
-
-        // Save events to database for Summary page queries
-        for (const event of unprocessedEvents) {
-          this.saveEventToDatabase(event);
-        }
-
-        this.logger.debug(`📥 Final: Queued ${unprocessedEvents.length} events to pending (${existingEvents.length} cached events preserved)`);
-      } else {
-        // No existing events - merge all unprocessed events
-        const mergedEvents = this.limitDisplayedEvents([...existingEvents, ...unprocessedEvents]);
-
-        feedData.events.set(mergedEvents);
-
-        // Save to database for Summary page queries
-        for (const event of unprocessedEvents) {
-          this.saveEventToDatabase(event);
-        }
-      }
+    this.appendFollowingHistory(feedData, unprocessedEvents);
+    for (const event of unprocessedEvents) {
+      this.saveEventToDatabase(event);
     }
 
     // Save to cache - include both displayed and pending events

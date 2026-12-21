@@ -128,6 +128,7 @@ export function getTaggedXUrl(event?: Event | null): string | undefined {
 
 @Component({
   selector: 'app-event',
+  host: { '[class.feed-event]': 'inFeedsPanel() && mode() === "timeline"' },
   imports: [
     ArticleEventComponent,
     ProfileDisplayNameComponent,
@@ -1707,16 +1708,9 @@ export class EventComponent implements AfterViewInit, OnDestroy {
           EventComponent.cancelQueuedInteractionPreload(this);
           this.hasBeenActuallyVisible = false;
 
-          // Re-register with shared IntersectionObserver when the component is reused
-          // for a different event.
-          this.setupIntersectionObserver();
+          // A new observation also delivers the initial state for a reused row.
+          if (this.hasViewInitialized) this.setupIntersectionObserver();
         }
-
-        if (this.hasViewInitialized) {
-          this.checkAndLoadInteractionsIfVisible();
-        }
-
-        this.maybePreloadInteractionsImmediately();
       });
     });
 
@@ -2026,14 +2020,13 @@ export class EventComponent implements AfterViewInit, OnDestroy {
   private readonly interactionPreloadDelayMs = this.runtimeResourceProfile.likelyConstrained ? 120 : 0;
   private readonly interactionViewportPreloadMarginPx = this.runtimeResourceProfile.likelyConstrained ? 700 : 1400;
   private readonly timelineInteractionRootMargin = this.runtimeResourceProfile.likelyConstrained
-    ? '800px 0px 1200px 0px'
-    : '1600px 0px 2200px 0px';
+    ? '400px 0px 650px 0px'
+    : '600px 0px 1000px 0px';
   private readonly viewportInteractionRootMargin = this.runtimeResourceProfile.likelyConstrained
     ? '700px 0px 1000px 0px'
     : '1400px 0px 1800px 0px';
   private readonly immediateDomPreloadAheadPx = this.runtimeResourceProfile.likelyConstrained ? 450 : 900;
   private readonly immediateDomPreloadBehindPx = this.runtimeResourceProfile.likelyConstrained ? 150 : 250;
-  private readonly initialBatchPreloadCount = this.runtimeResourceProfile.likelyConstrained ? 4 : 12;
   private readonly interactionVerificationLimitMultiplier = 4;
   private readonly visibleRecoveryLimitMultiplier = 12;
   // Was 600s (10 min). Lowered to 60s: most feed content is > 1 min old, so
@@ -2131,11 +2124,15 @@ export class EventComponent implements AfterViewInit, OnDestroy {
 
   ngAfterViewInit(): void {
     this.hasViewInitialized = true;
-    // Set up IntersectionObserver for lazy loading
+    if (!this.isBrowser) return;
     this.setupIntersectionObserver();
-    this.checkAndLoadInteractionsIfVisible();
-    this.maybePreloadInteractionsImmediately();
-    this.scheduleVisibleInteractionRetry();
+    // Feed rows arrive in batches. Let the shared observer prioritize them
+    // after layout instead of forcing layout once per row during rendering.
+    if (!this.inFeedsPanel()) {
+      this.checkAndLoadInteractionsIfVisible();
+      this.maybePreloadInteractionsImmediately();
+      this.scheduleVisibleInteractionRetry();
+    }
   }
 
   private scrollActiveTtsEventIntoView(eventId: string): void {
@@ -2252,19 +2249,15 @@ export class EventComponent implements AfterViewInit, OnDestroy {
 
           // Abort any in-flight interaction queries.
           // The relay query itself will complete, but result processing is skipped.
+          if (this.isLoadingReactions() || this.isLoadingZaps()) {
+            this.hasLoadedInteractions.set(false);
+          }
           if (this.interactionAbortController) {
             this.interactionAbortController.abort();
             this.interactionAbortController = undefined;
             this.isLoadingReactions.set(false);
             this.isLoadingZaps.set(false);
             this.interactionLoadGeneration += 1;
-          }
-
-          // If interactions were marked as loading but results haven't been applied yet
-          // (e.g. isLoadingReactions is still true), reset so they can re-trigger
-          // when the event scrolls back into view.
-          if (this.hasLoadedInteractions() && this.isLoadingReactions()) {
-            this.hasLoadedInteractions.set(false);
           }
 
           // Only virtualize if the event has actually been visible inside the real
@@ -2302,9 +2295,6 @@ export class EventComponent implements AfterViewInit, OnDestroy {
             }
           }
 
-          if (!this.hasLoadedInteractions()) {
-            this.maybePreloadInteractionsImmediately();
-          }
         }
       },
       {
@@ -2427,7 +2417,7 @@ export class EventComponent implements AfterViewInit, OnDestroy {
 
     const observerRoot = this.resolveObserverRoot(element);
     const priority = this.getInteractionPreloadPriority(observerRoot);
-    return priority <= 0 || this.shouldForceInitialBatchPreload(element);
+    return priority <= 0;
   }
 
   private hasEmptyFeedEngagement(): boolean {
@@ -2533,7 +2523,7 @@ export class EventComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    if (!this.shouldForceInitialBatchPreload(element) && !this.isWithinImmediatePreloadBounds(element)) {
+    if (!this.isWithinImmediatePreloadBounds(element)) {
       return;
     }
 
@@ -2589,32 +2579,6 @@ export class EventComponent implements AfterViewInit, OnDestroy {
     const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
     return rect.top < viewportHeight + this.immediateDomPreloadAheadPx
       && rect.bottom > -this.immediateDomPreloadBehindPx;
-  }
-
-  private shouldForceInitialBatchPreload(element: HTMLElement): boolean {
-    if (!this.inFeedsPanel()) {
-      return false;
-    }
-
-    const parent = element.parentElement;
-    if (!parent) {
-      return false;
-    }
-
-    let eventIndex = 0;
-    for (const child of Array.from(parent.children)) {
-      if (child.tagName.toLowerCase() !== 'app-event') {
-        continue;
-      }
-
-      if (child === element) {
-        return eventIndex < this.initialBatchPreloadCount;
-      }
-
-      eventIndex += 1;
-    }
-
-    return false;
   }
 
   private async startQueuedInteractionLoad(): Promise<void> {
@@ -2755,6 +2719,8 @@ export class EventComponent implements AfterViewInit, OnDestroy {
   }
 
   private resolveObserverRoot(element: HTMLElement): HTMLElement | null {
+    if (this.inFeedsPanel()) return element.closest('.columns-container');
+
     let current: HTMLElement | null = element.parentElement;
 
     while (current) {

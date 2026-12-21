@@ -785,6 +785,57 @@
   }
 }
 
+:host-context(.feed-author) .user-profile.list {
+  .user-profile-container {
+    gap: 10px;
+  }
+
+  .user-profile-avatar {
+    width: 38px;
+    height: 38px;
+    background-color: var(--mat-sys-surface-container-high);
+    border: 1px solid var(--mat-sys-outline-variant);
+  }
+
+  .user-profile-npub {
+    font-size: 0.78rem;
+    opacity: 1;
+  }
+
+  @container note-card (min-width: 600px) {
+    .user-profile-container {
+      gap: 12px;
+    }
+
+    .user-profile-avatar-container {
+      align-self: flex-start;
+      height: 30px;
+    }
+
+    .user-profile-avatar {
+      width: 40px;
+      height: 40px;
+      margin-top: 4px;
+    }
+
+    .user-profile-content {
+      flex-direction: row;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .user-profile-name-link,
+    .user-profile-npub-link {
+      min-width: 0;
+      display: flex;
+    }
+
+    .user-profile-npub-link {
+      flex-shrink: 2;
+    }
+  }
+}
+
 // Handle nested mat-list-item structure for list view
 ::ng-deep .mat-mdc-list-item-content {
   width: 100%;

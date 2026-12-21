@@ -138,6 +138,25 @@ describe('FeedService', () => {
     });
   });
 
+  it('fills the tail from late Following batches before requesting another time window', async () => {
+    const service = createServiceForPaginationTests();
+    const events = signal([makeEvent('first', 75), makeEvent('last', 50)]);
+    const pendingEvents = signal([
+      makeEvent('newer', 100), makeEvent('between', 60), makeEvent('last', 50),
+      makeEvent('older', 25), makeEvent('same-second', 50), makeEvent('older', 25),
+    ]);
+    const loaded = await service.loadMoreFollowingEvents({
+      feed: {
+        id: 'following', type: 'notes', label: 'Following', icon: 'people', source: 'following',
+        relayConfig: 'account', kinds: [1], createdAt: 1, updatedAt: 1,
+      },
+      events, pendingEvents, filter: null, subscription: null,
+    });
+    expect(loaded).toBe(true);
+    expect(events().map(event => event.id)).toEqual(['first', 'last', 'same-second', 'older']);
+    expect(pendingEvents().map(event => event.id)).toEqual(['newer', 'between']);
+  });
+
   describe('checkForNewEvents', () => {
     it('should not skip feeds without a persistent subscription', async () => {
       const service = createServiceForNewEventsTests();
