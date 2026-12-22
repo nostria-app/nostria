@@ -51,6 +51,7 @@ test.describe('Notifications @auth', () => {
         '🔥 ETH Reward Alert: See if you are eligible for the distribution. Check eligib…',
         '🚨 Wallet Snapshot Ready: See if you are eligible for the distribution. Claim …',
         '🚨 Wallet Snapshot Ready: See if you are eligible for the distribution. Scan w…',
+        '👀 Hurry! Your wАllet quАlifiΕs for the AI ETᎻ DrΟᏢ! https://example.org/promo',
         'Finally a signer on iOS which WORKS.',
       ];
       const fiveDaysAgo = Date.now() - 5 * 86_400_000;
@@ -81,6 +82,7 @@ test.describe('Notifications @auth', () => {
     await inbox.getByRole('button', { name: 'Select notifications view' }).click();
     await page.getByRole('menuitem', { name: /Likely spam/ }).click();
     await expect(rows.filter({ hasText: 'eligible for the distribution' })).toHaveCount(3);
+    await expect(rows.filter({ hasText: 'Hurry!' })).toHaveCount(1);
     await saveConsoleLogs('notifications-saved-spam');
   });
 

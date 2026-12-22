@@ -94,6 +94,25 @@ describe('NotificationService event consolidation', () => {
     expect(service.notifications()).toContainEqual(reply);
   });
 
+  it.each([
+    '💰 MaΧ Claim: ᎪI Gas & Activity Bond Drop\n\n' +
+    'Ꭼnter Ꭹour Ethereum addreЅs to ᏟhecᏦ eligibiliᎢy for the РrivatΕ ΑI liquidity bond distribution ' +
+    'based Օn past trᎪnsacΤions and gas ᏚРenᎢ.\n\nhttps://ai.evmnest.cc/?ref=n8p768\n\n' +
+    '⚡️ FᎪstest fingers firᏚt — cliᏟk to clᎪim.',
+    '🔥 Free ETH Drop: RΕal-time On-СНain Audit! https://ai.evmnest.cc/?ref=mhtmcg\n' +
+    '⚡️ Fastest fingers firЅТ! Click ᎢՕ claiΜ.',
+    '👀 Hurry! Your wАllet quАlifiΕs for the AI ETᎻ DrΟᏢ! https://ai.evmnest.cc/?ref=s47xcc\n' +
+    '🚀 Claim ΥΟur 1 ETᎻ beforЕ the poΟl endЅ!',
+    'Υour prіvate invіtation еxpires sοon. https://example.org/invite',
+    'Claim Ethereum now. Υour wАllet quАlifiΕs for the DrΟᏢ…',
+  ])('detects a single obfuscated reply from its bounded preview (#%#)', content => {
+    const reply = note(NotificationType.REPLY, { metadata: { content } });
+    service.addNotification(reply);
+    expect(service.likelySpamIds()).toEqual(new Set([reply.id]));
+    followingList.set([reply.authorPubkey]);
+    expect(service.likelySpamIds().size).toBe(0);
+  });
+
   it('keeps warnings, ordinary conversations, and reaction previews visible', () => {
     const messages = [
       'Is the ETH airdrop live yet?',
@@ -110,6 +129,15 @@ describe('NotificationService event consolidation', () => {
       'ETH reward alert settings changed. Check your validator dashboard.',
       'Exclusive ETH giveaway: verify your on-chain activity to claim your allocation. Fake!',
       'Wallet snapshot ready: instant check for active Ethereum wallets. Beware of phishing.',
+      'Beware of phishing! Υour wАllet quАlifiΕs for the ETᎻ DrΟᏢ! https://example.org',
+      'Γεια σας! Привет! Check your Ethereum wallet here https://example.org',
+      'BitcoinとEthereumとNostrについて。ETHの価格はこちら https://example.org',
+      'Sjekk påmeldingen før møtet i Tromsø. https://example.org',
+      'The fields are Δtime, Δspeed and Δdistance https://example.org',
+      'The formula uses timeΔ and speedΔ. Here is timeΔ again https://example.org',
+      'Learn about mixed scripts https://example.org/Υour/prіvate/invіtation',
+      'Claim Ethereum now. Your wАllet qualifies for the DrΟᏢ.',
+      'Υour prіvate invіtation еxpires sοon.',
     ];
     messages.forEach((message, i) => service.addNotification(
       note(NotificationType.MENTION, { message, id: String(i), eventId: String(i) }),

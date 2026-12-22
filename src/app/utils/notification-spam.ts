@@ -17,8 +17,25 @@ const walletPitch = new RegExp(
 const invitation = /\b(?:claim|redeem|collect|connect your wallet|(?:check|see) (?:if|your)|verify eligibility)\b/;
 const warning = /\b(?:scams?|spam|phishing|fake|fraud|beware|avoid|warning|never|don t|do not)\b/;
 
+function hasRepeatedScriptMixing(text: string): boolean {
+  if (!/\P{ASCII}/u.test(text)) return false;
+
+  // Lowercase letter runs exclude uncased scripts adjacent to Latin names.
+  const mixed = new Set<string>();
+  let switchesFromLatin = false;
+  for (const [word] of text.matchAll(/\p{Ll}{3,}/gu)) {
+    const nonLatin = word.replace(/\p{Script=Latin}/gu, '');
+    if (!nonLatin || nonLatin.length * 2 > word.length) continue;
+    mixed.add(word);
+    // Prefixes alone can be ordinary notation like Δtime, Δspeed and Δdistance.
+    switchesFromLatin ||= !word.startsWith(nonLatin);
+    if (switchesFromLatin && mixed.size >= 3) return true;
+  }
+  return false;
+}
+
 // Only inspect the bounded local preview. Never resolve a link or fetch a profile to classify it.
-function classify(note: ContentNotification): { giveaway: boolean; template?: string } | null {
+function classify(note: ContentNotification): { likelySpam: boolean; template?: string } | null {
   const content = note.metadata?.content || note.message;
   if (typeof content !== 'string') return null;
 
@@ -30,28 +47,33 @@ function classify(note: ContentNotification): { giveaway: boolean; template?: st
     .trim();
   if (warning.test(text)) return null;
 
+  const hasLink = withoutLinks !== normalized;
+  const hasInvitation = invitation.test(text);
+  // A link can fall outside the stored preview, and the invitation itself may be disguised.
+  const obfuscated = (hasLink || (hasInvitation && asset.test(text)))
+    && hasRepeatedScriptMixing(text);
   const walletMatch = walletPitch.exec(text);
-  if (!walletMatch && !invitation.test(text)) return null;
+  if (!walletMatch && !hasInvitation && !obfuscated) return null;
 
   // Match the opening offer as a phrase so unrelated words elsewhere don't add up to spam.
-  const knownOffer = directOffer.test(text) || liveOffer.test(text);
+  const strongMatch = obfuscated || directOffer.test(text) || liveOffer.test(text);
   if (walletMatch) {
     // Keep the pitch even for known offers so a second author rotating the headline
     // can be recognized when the link is missing or truncated.
     return {
-      giveaway: knownOffer || walletAlert.test(text),
+      likelySpam: strongMatch || walletAlert.test(text),
       template: `wallet:${walletMatch[0]}`,
     };
   }
   // Eligibility language alone is common outside crypto, even across multiple senders.
-  if (knownOffer || (walletAlert.test(text) && distributionPitch.test(text))) {
-    return { giveaway: true };
+  if (strongMatch || (walletAlert.test(text) && distributionPitch.test(text))) {
+    return { likelySpam: true };
   }
 
   // Weaker solicitations need a link and independent repetition. Ignore rotating
   // referral URLs, amounts, mentions, punctuation, and emoji when comparing copies.
-  if (withoutLinks !== normalized && text.length >= 24 && (offer.test(text) || asset.test(text))) {
-    return { giveaway: false, template: text.replace(/\d+/g, '#') };
+  if (hasLink && text.length >= 24 && (offer.test(text) || asset.test(text))) {
+    return { likelySpam: false, template: text.replace(/\d+/g, '#') };
   }
   return null;
 }
@@ -77,7 +99,7 @@ export function findLikelySpam(
       result = classify(note);
       classifications.set(note, result);
     }
-    if (result?.giveaway && !note.spamDismissed) ids.add(note.id);
+    if (result?.likelySpam && !note.spamDismissed) ids.add(note.id);
     if (result?.template) {
       const key = `${note.recipientPubkey ?? ''}:${result.template}`;
       const group = campaigns.get(key);
