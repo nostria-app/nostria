@@ -43,13 +43,14 @@ describe('CreateMenuComponent', () => {
         expect(component).toBeTruthy();
     });
 
-    it('should have 4 primary create options', () => {
-        expect(component.createOptions.length).toBe(4);
+    it('opens the schedule from the primary create options', async () => {
+        await component.createOptions.find(option => option.icon === 'schedule_send')!.action();
+        expect(mockEventService.createNote).toHaveBeenCalledWith({ initialPanel: 'scheduled-posts' });
     });
 
-    it('should have Note, Article, Media, and Message as primary options', () => {
+    it('lists the primary creation and scheduling actions', () => {
         const labels = component.createOptions.map(o => o.label);
-        expect(labels).toEqual(['Note', 'Article', 'Media', 'Message']);
+        expect(labels).toEqual(['Note', 'Article', 'Media', 'Message', 'Scheduled posts']);
     });
 
     it('should have 6 more options', () => {
@@ -83,7 +84,7 @@ describe('CreateMenuComponent', () => {
     it('should render primary options in the menu', async () => {
         await fixture.whenStable();
         const menuItems = (fixture.nativeElement as HTMLElement).querySelectorAll('.menu-item:not(.more-toggle)');
-        expect(menuItems.length).toBe(4);
+        expect(menuItems.length).toBe(5);
     });
 
     it('should render More... button', async () => {

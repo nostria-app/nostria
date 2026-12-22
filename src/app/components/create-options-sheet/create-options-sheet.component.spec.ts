@@ -49,13 +49,14 @@ describe('CreateOptionsSheetComponent', () => {
         expect(component).toBeTruthy();
     });
 
-    it('should have 4 primary create options', () => {
-        expect(component.createOptions.length).toBe(4);
+    it('opens the schedule from the primary create options', async () => {
+        await component.createOptions.find(option => option.icon === 'schedule_send')!.action();
+        expect(mockEventService.createNote).toHaveBeenCalledWith({ initialPanel: 'scheduled-posts' });
     });
 
-    it('should have Note, Article, Media, and Message as primary options', () => {
+    it('lists the primary creation and scheduling actions', () => {
         const labels = component.createOptions.map(o => o.label);
-        expect(labels).toEqual(['Note', 'Article', 'Media', 'Message']);
+        expect(labels).toEqual(['Note', 'Article', 'Media', 'Message', 'Scheduled posts']);
     });
 
     it('should have 6 more options', () => {
@@ -88,7 +89,7 @@ describe('CreateOptionsSheetComponent', () => {
     it('should render primary options in the list', async () => {
         await fixture.whenStable();
         const listItems = (fixture.nativeElement as HTMLElement).querySelectorAll('a[mat-list-item]:not(.more-toggle)');
-        expect(listItems.length).toBe(4);
+        expect(listItems.length).toBe(5);
     });
 
     it('should render More... toggle', async () => {
@@ -105,7 +106,7 @@ describe('CreateOptionsSheetComponent', () => {
         await fixture.whenStable();
 
         const allItems = (fixture.nativeElement as HTMLElement).querySelectorAll('a[mat-list-item]:not(.more-toggle)');
-        expect(allItems.length).toBe(10);
+        expect(allItems.length).toBe(11);
     });
 
     it('should call correct actions for more options', () => {

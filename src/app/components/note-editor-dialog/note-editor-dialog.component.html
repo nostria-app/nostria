@@ -19,7 +19,7 @@
 <ng-template #editorDialogContent>
   <!-- Content Area -->
   <div dialog-content class="note-editor-dialog" [class.inline-editor]="inlineMode()" #noteEditorLayout>
-    <div class="dialog-content-wrapper" [class.scrollable]="showOptionsPanel()"
+    <div class="dialog-content-wrapper" [class.scrollable]="showOptionsPanel() || scheduleEnabled()"
       [class.preview-mode]="showPreview() && !showOptionsPanel()"
       [attr.data-drag-enabled]="!showPreview() && !showOptionsPanel() || null"
       (dragenter)="!showPreview() && !showOptionsPanel() && onDragEnter($event)"
@@ -195,24 +195,15 @@
       <!-- Advanced Options (not in inline mode) -->
       @if (scheduleEnabled() && !showPreview() && !showOptionsPanel()) {
       <div class="schedule-options">
-        <p i18n="@@scheduled.time">Date and time (local time)</p>
-        <div class="schedule-fields">
-          <mat-form-field appearance="outline" subscriptSizing="dynamic">
-            <mat-label i18n="@@scheduled.dateLabel">Date</mat-label>
-            <input matInput [matDatepicker]="scheduledDatePicker" [value]="scheduledDate()"
-              (dateChange)="onScheduledDateChange($event.value)" [min]="minDate()"
-              [disabled]="isPublishing()" required />
-            <mat-datepicker-toggle matIconSuffix [for]="scheduledDatePicker" />
-            <mat-datepicker #scheduledDatePicker />
-          </mat-form-field>
-          <mat-form-field appearance="outline" subscriptSizing="dynamic">
-            <mat-label i18n="@@scheduled.timeLabel">Time</mat-label>
-            <input matInput [matTimepicker]="scheduledTimePicker" [ngModel]="scheduledDate()"
-              (ngModelChange)="scheduledDate.set($event)" [disabled]="isPublishing()" required />
-            <mat-timepicker-toggle matIconSuffix [for]="scheduledTimePicker" />
-            <mat-timepicker #scheduledTimePicker interval="15m" />
-          </mat-form-field>
+        <div class="schedule-heading">
+          <span i18n="@@scheduled.time">Date and time (local time)</span>
+          <button mat-button type="button" (click)="openScheduledPosts()" [disabled]="isPublishing()">
+            <mat-icon>calendar_month</mat-icon>
+            <span i18n="@@scheduled.title">Scheduled posts</span> ({{ scheduledPosts.posts().length }})
+          </button>
         </div>
+        <app-schedule-fields [fields]="scheduleFields()" (fieldsChange)="updateScheduleFields($event)"
+          [disabled]="isPublishing()" [expiration]="scheduleExpiration()" />
         <p i18n="@@scheduled.deviceHelp">Signed now and saved only on this device. Keep the app running to post on time; otherwise it posts when you next open the app. Clearing app data removes scheduled posts.</p>
         @if (!canSchedule()) {
         <p i18n="@@scheduled.incompatible">Scheduling requires a new Nostr post without X cross-posting or proof of work.</p>
@@ -221,19 +212,8 @@
       }
 
       @if (showScheduledPosts() && !inlineMode()) {
-      <section class="advanced-options-section scheduled-posts-section" aria-labelledby="scheduled-posts-title">
-        <div class="advanced-options-header">
-          <mat-icon class="options-icon">schedule_send</mat-icon>
-          <span class="options-title" id="scheduled-posts-title" role="heading" aria-level="2"
-            i18n="@@scheduled.title">Scheduled posts</span>
-          <span class="spacer"></span>
-          <button mat-icon-button type="button" (click)="closeScheduledPosts()"
-            aria-label="Back" i18n-aria-label="@@common.back" matTooltip="Back" i18n-matTooltip="@@common.back">
-            <mat-icon>close</mat-icon>
-          </button>
-        </div>
-        <app-scheduled-posts-panel />
-      </section>
+      <app-scheduled-posts-panel [canSchedule]="canSchedule()" [accountName]="currentAccountDisplayName()"
+        (useDate)="useScheduleDate($event)" />
       }
 
       @if (showAdvancedOptions() && !inlineMode()) {
@@ -604,7 +584,7 @@
       @if (!isEdit()) {
       <button mat-icon-button type="button" class="desktop-action action-priority-high persistent-action schedule-button"
         [class.schedule-active]="scheduleEnabled()" [attr.aria-pressed]="scheduleEnabled()"
-        [disabled]="isPublishing() || (!canSchedule() && !scheduleEnabled())"
+        [disabled]="isPublishing()"
         (click)="toggleSchedule()" matTooltip="Schedule post"
         i18n-matTooltip="@@scheduled.enable" aria-label="Schedule post" i18n-aria-label="@@scheduled.enable">
         <mat-icon>schedule_send</mat-icon>
@@ -747,7 +727,11 @@
         } @else if (isPublishing()) {
         <ng-container>
           <mat-spinner diameter="16" class="publish-inline-spinner"></mat-spinner>
-          {{ inlineMode() ? 'Sending…' : 'Publishing…' }}
+          @if (scheduleEnabled()) {
+            <span i18n="@@scheduled.signing">Signing…</span>
+          } @else {
+            {{ inlineMode() ? 'Sending…' : 'Publishing…' }}
+          }
         </ng-container>
         } @else {
         <ng-container>
@@ -771,7 +755,7 @@
   [contentTemplate]="editorDialogContent" [actionsTemplate]="editorDialogActions" [showHeader]="showShellHeader()"
   [showDefaultActions]="false" [showCloseButton]="false">
   <div dialog-header-actions class="note-editor-header-actions">
-    @if (showXHeaderAction()) {
+    @if (showXHeaderAction() && !showScheduledPosts()) {
     <button type="button" class="note-editor-secondary-header-button" [class.active]="postToX()"
       [matTooltip]="xHeaderActionTooltip()" [attr.aria-label]="xHeaderActionAriaLabel()" title="Post to X"
       (click)="toggleSecondaryHeaderAction()">

@@ -39,6 +39,11 @@ export class CreateActionsService {
       icon: 'mail',
       action: () => this.layout.openMessages(),
     },
+    {
+      label: $localize`:@@scheduled.title:Scheduled posts`,
+      icon: 'schedule_send',
+      action: () => this.eventService.createNote({ initialPanel: 'scheduled-posts' }),
+    },
   ];
 
   readonly moreOptions: CreateOption[] = [

@@ -2050,6 +2050,11 @@ html[data-font='sora'] {
   width: min(460px, 90vw);
 }
 
+// Datepicker cells are rendered in the global CDK overlay.
+.mat-calendar .scheduled-post-day .mat-calendar-body-cell-content {
+  box-shadow: inset 0 -3px var(--mat-sys-tertiary);
+}
+
 @media (max-width: 499px) {
   .reply-filter-menu-panel.mat-mdc-menu-panel,
   .reply-filter-menu.mat-mdc-menu-panel {

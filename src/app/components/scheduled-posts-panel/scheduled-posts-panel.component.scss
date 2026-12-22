@@ -1,0 +1,95 @@
+:host {
+  display: block;
+  container-type: inline-size;
+  color: var(--mat-sys-on-surface);
+  font: var(--mat-sys-body-medium);
+}
+
+.planner {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 580px) {
+  .planner { grid-template-columns: 282px minmax(0, 1fr); }
+  .calendar { position: sticky; top: 0; }
+}
+
+.calendar, article {
+  padding: 8px;
+  border-radius: 16px;
+  background: var(--mat-sys-surface);
+  border: 1px solid var(--mat-sys-outline-variant);
+}
+
+.calendar { width: min(100%, 370px); justify-self: center; box-sizing: border-box; }
+
+.row, .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  text-align: center;
+
+  span {
+    font: var(--mat-sys-label-small);
+    color: var(--mat-sys-on-surface-variant);
+    overflow: hidden;
+  }
+
+  button {
+    position: relative;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    min-height: 36px;
+    cursor: pointer;
+    padding: 0;
+
+    &:hover { background: var(--mat-sys-surface-container-highest); }
+    &[aria-current] { outline: 1px solid var(--mat-sys-primary); outline-offset: -2px; }
+    &:focus-visible { outline: 2px solid var(--mat-sys-on-surface); }
+    &.has-posts {
+      background: var(--mat-sys-primary-container);
+      color: var(--mat-sys-on-primary-container);
+    }
+    &[aria-pressed='true'] {
+      background: var(--mat-sys-primary);
+      color: var(--mat-sys-on-primary);
+    }
+  }
+
+  small {
+    position: absolute;
+    inset-inline-end: 0;
+    top: -1px;
+    padding-inline: 3px;
+    border-radius: 8px;
+    background: var(--mat-sys-tertiary);
+    color: var(--mat-sys-on-tertiary);
+    font-size: 10px;
+    line-height: 14px;
+  }
+}
+
+article { padding: 12px; overflow-wrap: anywhere; }
+article + article, app-schedule-fields, .actions { margin-top: 8px; }
+p { margin: 8px 0; }
+.post-text { white-space: pre-wrap; max-height: 160px; overflow: auto; }
+time { font: var(--mat-sys-label-large); color: var(--mat-sys-primary); }
+details, .help { color: var(--mat-sys-on-surface-variant); font: var(--mat-sys-body-small); }
+summary { cursor: pointer; padding-block: 4px; }
+.actions { justify-content: flex-start; }
+.actions button { padding-inline: 8px; }
+.cancel, [role='alert'] { color: var(--mat-sys-error); }

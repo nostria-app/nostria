@@ -1,0 +1,137 @@
+<div class="planner">
+  <section class="calendar">
+    <div class="row">
+      <button mat-icon-button (click)="navigate(-1)" aria-label="Previous month" i18n-aria-label="@@scheduled.prev">
+        <mat-icon>chevron_left</mat-icon>
+      </button>
+      <span aria-live="polite">{{ month() | date:'MMMM y' }}</span>
+      <button mat-icon-button (click)="navigate(1)" aria-label="Next month" i18n-aria-label="@@scheduled.next">
+        <mat-icon>chevron_right</mat-icon>
+      </button>
+    </div>
+    <div class="grid">
+      @for (name of weekdays; track name; let index = $index) {
+        <span>{{ weekdays[(index + firstDay) % 7] }}</span>
+      }
+      @for (day of days(); track day.date.getTime()) {
+        <button type="button" [style.grid-column-start]="day.column" [class.has-posts]="day.count"
+          [attr.aria-pressed]="day.selected" [attr.aria-current]="day.today ? 'date' : null"
+          [attr.aria-label]="(day.date | date:'fullDate') + (day.count ? ' · ' + day.count : '')"
+          (click)="select(day.selected ? null : day.date)">
+          {{ day.date.getDate() }}
+          @if (day.count) { <small>{{ day.count }}</small> }
+        </button>
+      }
+    </div>
+    <div class="row">
+      <button mat-button (click)="select(today())" i18n="@@messages.date.today">Today</button>
+      <button mat-button (click)="select(null)" [attr.aria-pressed]="!selected()">
+        <span i18n="@@scheduled.all">All dates</span> ({{ queue.posts().length }})
+      </button>
+    </div>
+  </section>
+
+  <section class="agenda">
+    <div class="row">
+      @if (selected(); as day) {
+        <span>{{ day | date:'mediumDate' }}</span>
+        @if (canUseDate()) {
+          <button mat-stroked-button (click)="useDate.emit(day)" [disabled]="busy()">
+            <mat-icon>edit_calendar</mat-icon><span i18n="@@scheduled.useDate">Use this date</span>
+          </button>
+        }
+      } @else {
+        <span i18n="@@scheduled.time">Date and time (local time)</span>
+      }
+      <button mat-icon-button (click)="queue.processDue()" aria-label="Refresh" i18n-aria-label="@@scheduled.refresh">
+        <mat-icon>refresh</mat-icon>
+      </button>
+    </div>
+    @if (queue.error()) {
+      <p role="alert" i18n="@@scheduled.storageError">Unable to access scheduled posts. Check device storage and try again.</p>
+    }
+    @for (item of visible(); track item.post.id) {
+      @let post = item.post;
+      <article>
+        <div class="row">
+          <time>{{ item.timestamp | date:'mediumDate' }} · {{ item.timestamp | date:'shortTime' }}</time>
+          @if (item.expired) {
+            <span role="status" i18n="@@scheduled.expired">Expired</span>
+          } @else if (post.paused) {
+            <span role="status" i18n="@@scheduled.paused">Paused</span>
+          }
+        </div>
+        @if (item.title) { <p>{{ item.title }}</p> }
+        @if (item.mediaCount) {
+          <p><span i18n="@@create.option.media">Media</span> ({{ item.mediaCount }})</p>
+        }
+        <p class="post-text">{{ post.events[0].content }}</p>
+        @if (item.expiresAt) {
+          <p><span i18n="@@editor.expiration">Expiration</span> · {{ item.expiresAt | date:'medium' }}</p>
+        }
+        <details>
+          <summary>{{ item.compactAuthor }} · <span i18n="@@collections.relays.title">Relays</span> ({{ item.relays.length }})</summary>
+          <p><span i18n="@@scheduled.author">Author:</span> {{ item.author }}</p>
+          @for (relay of item.relays; track relay) { <div>{{ relay }}</div> }
+        </details>
+        @if (post.nextEvent > 0) {
+          <p i18n="@@scheduled.partial">Part of this media post has already been published. Canceling only stops the remaining delivery.</p>
+        }
+        @if (item.sending) {
+          <p role="status" i18n="@@scheduled.delivering">Delivery in progress or awaiting recovery…</p>
+        } @else {
+          @if (!post.paused && !item.expired && post.attempts && post.retryAt) {
+            <p role="status"><span i18n="@@scheduled.retrying">Delivery failed. Automatic retry:</span> {{ post.retryAt | date:'medium' }}</p>
+          }
+          @if (action()?.id === post.id && action()?.type === 'cancel') {
+            <div class="actions">
+              <button mat-flat-button (click)="update(post, 'cancel')" [disabled]="busy()" i18n="@@scheduled.confirmCancel">Confirm cancellation</button>
+              <button mat-button (click)="action.set(null)" [disabled]="busy()" i18n="@@scheduled.keep">Keep post</button>
+            </div>
+          } @else if (action()?.id === post.id && action()?.type === 'move' && item.canMove && !item.expired) {
+            <app-schedule-fields [(fields)]="fields" [disabled]="busy()" [expiration]="item.expiration" />
+            <div class="actions">
+              <button mat-flat-button (click)="update(post, 'move')"
+                [disabled]="busy() || replacement() === item.timestamp || replacement() <= queue.now() || replacement() >= item.expiration"
+                i18n="@@scheduled.signAgain">Sign and reschedule</button>
+              <button mat-button (click)="action.set(null)" [disabled]="busy()" i18n="@@scheduled.keep">Keep post</button>
+            </div>
+          } @else {
+            <div class="actions">
+              @if (!item.expired) {
+                @if (item.canMove) {
+                  <button mat-button (click)="edit(post)" [disabled]="busy()" i18n="@@scheduled.move">Reschedule</button>
+                }
+                @if (post.paused) {
+                  <button mat-button (click)="update(post, 'resume')" [disabled]="busy()">
+                    @if (item.timestamp <= queue.now()) {
+                      <span i18n="@@scheduled.sendNow">Publish now</span>
+                    } @else {
+                      <span i18n="@@scheduled.resume">Resume</span>
+                    }
+                  </button>
+                } @else {
+                  @if (post.attempts) {
+                    <button mat-button (click)="update(post, 'retry')" [disabled]="busy()" i18n="@@scheduled.retry">Retry now</button>
+                  }
+                  <button mat-button (click)="update(post, 'pause')" [disabled]="busy()" i18n="@@scheduled.pause">Pause</button>
+                }
+              }
+              <button mat-button class="cancel" (click)="action.set({ id: post.id, type: 'cancel' })"
+                [disabled]="busy()" i18n="@@scheduled.cancel">Cancel post</button>
+            </div>
+          }
+        }
+      </article>
+    } @empty {
+      @if (!queue.error()) {
+        @if (selected()) {
+          <p role="status" i18n="@@scheduled.emptyDay">No posts scheduled for this date.</p>
+        } @else {
+          <p role="status" i18n="@@scheduled.empty">No scheduled posts on this device.</p>
+        }
+      }
+    }
+  </section>
+</div>
+<p class="help" i18n="@@scheduled.managerHelp">Scheduled posts from all accounts on this device publish automatically, even after switching accounts. Canceling removes pending delivery from this device.</p>

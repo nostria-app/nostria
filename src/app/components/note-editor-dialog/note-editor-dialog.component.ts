@@ -32,7 +32,6 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { DecimalPipe } from '@angular/common';
 import { MatDatepickerModule } from '@angular/material/datepicker';
-import { MatTimepickerModule } from '@angular/material/timepicker';
 import { MatNativeDateModule, provideNativeDateAdapter } from '@angular/material/core';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatSelectModule } from '@angular/material/select';
@@ -93,8 +92,11 @@ import {
   type VideoOptimizationProfile,
 } from '../../interfaces/media-upload';
 import { MaterialCustomDialogComponent } from '../material-custom-dialog/material-custom-dialog.component';
-import { ScheduledPostsService } from '../../services/scheduled-posts.service';
+import { ScheduledPostsService, signScheduledEvent } from '../../services/scheduled-posts.service';
 import { ScheduledPostsPanelComponent } from '../scheduled-posts-panel/scheduled-posts-panel.component';
+import {
+  ScheduleFields, ScheduleFieldsComponent, scheduleDate,
+} from '../scheduled-posts-panel/schedule-fields.component';
 
 // Re-export for backward compatibility
 export type { NoteEditorDialogData } from '../../interfaces/note-editor';
@@ -162,6 +164,7 @@ interface MediaMetadata {
 }
 
 interface NoteAutoDraft {
+  scheduledAt?: number | null;
   content: string;
   mentions: string[];
   mentionMap?: [string, string][];
@@ -247,7 +250,7 @@ interface ComposerReferencePreview {
     MatProgressSpinnerModule,
     MatTooltipModule,
     MatDatepickerModule,
-    MatTimepickerModule,
+    ScheduleFieldsComponent,
     MatNativeDateModule,
     MatCheckboxModule,
     MatSelectModule,
@@ -349,26 +352,38 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
   };
   private dialog = inject(MatDialog);
   private customDialog = inject(CustomDialogService);
-  private readonly scheduledPosts = inject(ScheduledPostsService);
+  readonly scheduledPosts = inject(ScheduledPostsService);
   readonly scheduleEnabled = signal(false);
+  readonly scheduleFields = signal<ScheduleFields>({ day: null, time: null });
+  readonly scheduledDate = computed(() => scheduleDate(this.scheduleFields()));
+  readonly scheduleTime = computed(() => Math.floor((this.scheduledDate()?.getTime() ?? NaN) / 1000));
+  readonly scheduleExpiration = computed(() =>
+    this.expirationEnabled() ? this.getExpirationDateTime()?.getTime() ?? 0 : Infinity);
+
   toggleSchedule(): void {
-    if (!this.scheduleEnabled() && !this.scheduledDate()) {
-      const now = new Date();
-      now.setSeconds(0, 0);
-      this.scheduledDate.set(now);
+    if (!this.scheduleEnabled() && !this.scheduleFields().day && !this.scheduleFields().time) {
+      const next = new Date(Math.ceil((Date.now() + 3_600_000) / 900_000) * 900_000);
+      this.scheduleFields.set({ day: next, time: next });
     }
     this.scheduleEnabled.update(enabled => !enabled);
+    this.scheduleAutoSave();
   }
-  readonly scheduledDate = signal<Date | null>(null);
-  readonly scheduleTime = computed(() => Math.floor((this.scheduledDate()?.getTime() ?? NaN) / 1000));
 
-  onScheduledDateChange(date: Date | null): void {
-    if (date) {
-      const time = this.scheduledDate() ?? new Date();
-      date = new Date(date);
-      date.setHours(time.getHours(), time.getMinutes(), 0, 0);
+  updateScheduleFields(fields: ScheduleFields): void {
+    this.scheduleFields.set(fields);
+    this.scheduleAutoSave();
+  }
+
+  useScheduleDate(day: Date): void {
+    const time = new Date(this.scheduleFields().time ?? day);
+    if (!this.scheduleFields().time) time.setHours(9, 0, 0, 0);
+    if ((scheduleDate({ day, time })?.getTime() ?? 0) <= Date.now()) {
+      time.setTime(Date.now() + 3_600_000);
+      if (time.toDateString() !== day.toDateString()) time.setHours(23, 59);
     }
-    this.scheduledDate.set(date);
+    this.updateScheduleFields({ day, time });
+    this.scheduleEnabled.set(true);
+    this.closeScheduledPosts();
   }
   readonly canSchedule = computed(() =>
     !this.isEdit() && !this.inlineMode() && !this.powEnabled() && !this.postToX());
@@ -611,6 +626,11 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
   // charactersRemaining = computed(() => 280 - this.characterCount());
   // isOverLimit = computed(() => this.characterCount() > 280);
   canPublish = computed(() => {
+    if (this.scheduleEnabled()) {
+      const timestamp = this.scheduledDate()?.getTime();
+      if (!this.canSchedule() || !timestamp || timestamp <= this.scheduledPosts.now() ||
+        timestamp >= this.scheduleExpiration()) return false;
+    }
     const hasContent = this.content().trim().length > 0;
     const notPublishing = !this.isPublishing();
     const notUploading = !this.isUploading();
@@ -1234,6 +1254,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
   xStatusLoading = computed(() => this.xDualPost.loading());
   xHeaderIndicatorVisible = computed(() => this.xPostingAvailable());
   dialogTitle = computed(() => {
+    if (this.showScheduledPosts()) return $localize`:@@scheduled.title:Scheduled posts`;
     if (this.data.dialogTitle) {
       return this.data.dialogTitle;
     }
@@ -1252,8 +1273,9 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
 
     return 'Create Note';
   });
-  dialogHeaderIcon = computed(() => this.data.dialogHeaderIcon || 'edit_square');
-  showShellHeader = computed(() => !this.isKeyboardCompactMode());
+  dialogHeaderIcon = computed(() =>
+    this.showScheduledPosts() ? 'schedule_send' : this.data.dialogHeaderIcon || 'edit_square');
+  showShellHeader = computed(() => this.showScheduledPosts() || !this.isKeyboardCompactMode());
   showXHeaderAction = computed(() => !this.inlineMode() && this.xHeaderIndicatorVisible() && this.postToX());
   xHeaderActionTooltip = computed(() => {
     if (!this.showXHeaderAction()) {
@@ -1821,6 +1843,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     if (!content && !hasMedia) return;
 
     const autoDraft: NoteAutoDraft = {
+      scheduledAt: this.scheduleEnabled() ? this.scheduledDate()?.getTime() ?? null : undefined,
       content: draftContent,
       mentions: [...this.mentions()],
       mentionMap: Array.from(this.mentionMap.entries()),
@@ -1849,6 +1872,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     const previousDraft = this.localStorage.getObject<NoteAutoDraft>(key);
     if (previousDraft) {
       const isSimilar =
+        previousDraft.scheduledAt === autoDraft.scheduledAt &&
         previousDraft.content === autoDraft.content &&
         JSON.stringify(previousDraft.mentions) === JSON.stringify(autoDraft.mentions) &&
         this.serializeMediaMetadata(previousDraft.mediaMetadata ?? []) === this.serializeMediaMetadata(autoDraft.mediaMetadata ?? []) &&
@@ -1909,7 +1933,12 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
             this.pubkeyToNameMap = new Map(autoDraft.pubkeyToNameMap);
           }
 
-          this.showPreview.set(autoDraft.showPreview);
+          this.showPreview.set(autoDraft.showPreview && autoDraft.scheduledAt === undefined);
+          if (autoDraft.scheduledAt !== undefined && !this.isEdit()) {
+            const date = autoDraft.scheduledAt ? new Date(autoDraft.scheduledAt) : null;
+            this.scheduleFields.set({ day: date, time: date });
+            this.scheduleEnabled.set(true);
+          }
           this.showAdvancedOptions.set(false);
           this.expirationEnabled.set(autoDraft.expirationEnabled);
           this.expirationDate.set(autoDraft.expirationDate);
@@ -2058,7 +2087,8 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
 
     // 5. Publish Media Event
     const result = this.scheduleEnabled()
-      ? { success: true, event: await this.nostrService.signEvent(this.prepareScheduledEvent(mediaEvent)) }
+      ? { success: true, event: await signScheduledEvent(
+        this.prepareScheduledEvent(mediaEvent), event => this.nostrService.signEvent(event)) }
       : await this.nostrService.signAndPublish(mediaEvent);
 
     if (!result.success || !result.event) {
@@ -2211,7 +2241,10 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     if (this.scheduleEnabled()) {
       const unsignedEvent = this.prepareScheduledEvent(
         this.nostrService.createEvent(1, contentToPublish, tags));
-      const signedEvent = await this.nostrService.signEvent(unsignedEvent);
+      const signedEvent = await signScheduledEvent(unsignedEvent, event => this.nostrService.signEvent(event));
+      if (signedEvent.pubkey !== this.currentAccountPubkey()) {
+        throw new Error($localize`:@@scheduled.invalid:Choose a future time and sign the post again.`);
+      }
       await this.scheduledPosts.add([...this.scheduledMediaEvents, signedEvent]);
       this.clearAutoDraft();
       this.snackBar.open($localize`:@@scheduled.saved:Post scheduled on this device.`, undefined, { duration: 4000 });
@@ -4525,6 +4558,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
       const content = this.content().trim();
       if (content) {
         // Keep the auto-draft - user might want to continue later
+        this.saveAutoDraft();
         this.snackBar.open('Note draft saved automatically', 'Dismiss', {
           duration: 3000,
           panelClass: 'info-snackbar',
@@ -4554,6 +4588,8 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     this.pendingMediaInsertionAnchors.clear();
     this.title.set(this.initialTitle);
     this.isMediaMode.set(false);
+    this.scheduleEnabled.set(false);
+    this.scheduleFields.set({ day: null, time: null });
     this.expirationEnabled.set(false);
     this.expirationDate.set(null);
     this.expirationTime.set('12:00');

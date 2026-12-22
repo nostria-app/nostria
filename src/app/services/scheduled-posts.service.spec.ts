@@ -1,7 +1,7 @@
 import { EnvironmentInjector, PLATFORM_ID, createEnvironmentInjector, provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { deleteDB } from 'idb';
-import { Event, finalizeEvent, generateSecretKey } from 'nostr-tools';
+import { Event, UnsignedEvent, finalizeEvent, generateSecretKey, nip19, verifyEvent } from 'nostr-tools';
 import { PublishService } from './publish.service';
 import { SCHEDULED_POSTS_DATABASE, ScheduledPostsService } from './scheduled-posts.service';
 
@@ -71,6 +71,28 @@ describe('ScheduledPostsService', () => {
     await vi.waitFor(() => expect(service.posts()).toEqual([]));
   });
 
+  it('automatically wakes for a changed deadline while the app stays open', async () => {
+    const original = event();
+    await service.add([original]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      service.start();
+      await vi.waitUntil(() => vi.getTimerCount() > 0);
+      const due = now / 1000 + 5;
+      await service.reschedule(service.posts()[0], due, sign);
+      now += 4999;
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(publisher.publish).not.toHaveBeenCalled();
+      now++;
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitUntil(() => service.posts().length === 0);
+      expect(publisher.publish).toHaveBeenCalledTimes(1);
+      expect(publisher.publish.mock.calls[0][0].created_at).toBe(due);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps failed posts and retries with the original timestamp and signature', async () => {
     const signed = event();
     publisher.publish.mockResolvedValueOnce({ success: false, event: signed, relayResults: new Map() });
@@ -93,6 +115,89 @@ describe('ScheduledPostsService', () => {
     now += 60_000;
     await service.processDue();
     expect(publisher.publish).not.toHaveBeenCalled();
+  });
+
+  it('keeps paused work across launches and publishes overdue work only on resume', async () => {
+    const signed = event();
+    await service.add([signed]);
+    await service.setPaused(signed.id, true);
+    TestBed.resetTestingModule();
+    service = setup();
+    now += 90_000;
+    await service.processDue();
+    expect(service.posts()[0].paused).toBe(true);
+    expect(publisher.publish).not.toHaveBeenCalled();
+    await service.setPaused(signed.id, false);
+    await service.processDue();
+    expect(publisher.publish.mock.calls[0][0]).toEqual(signed);
+    expect(service.posts()).toEqual([]);
+  });
+
+  const sign = async (unsigned: UnsignedEvent) => finalizeEvent(unsigned, secret);
+
+  it('re-signs media and both companion references while preserving the saved relays and pause', async () => {
+    const media = event('Photo', 20);
+    const reference = (event: Event) => nip19.neventEncode({
+      id: event.id, kind: event.kind, author: event.pubkey,
+    });
+    const note = finalizeEvent({
+      kind: 1, created_at: media.created_at, content: 'Photo\n\nnostr:' + reference(media),
+      tags: [['q', media.id, '', media.pubkey]],
+    }, secret);
+    await service.add([media, note]);
+    await service.setPaused(media.id, true);
+    const later = media.created_at + 60;
+    await service.reschedule(service.posts()[0], later, sign);
+    expect(service.posts()).toHaveLength(1);
+    const [post] = service.posts();
+    const [photo, companion] = post.events;
+    expect(post.paused).toBe(true);
+    expect(post.id).toBe(photo.id);
+    expect(photo.id).not.toBe(media.id);
+    expect(companion.content).toBe('Photo\n\nnostr:' + reference(photo));
+    expect(companion.tags).toEqual([['q', photo.id, '', media.pubkey]]);
+    expect(post.events.every(event => event.created_at === later && verifyEvent(event))).toBe(true);
+    expect(publisher.getRelayUrlsForPublish).toHaveBeenCalledTimes(2);
+    expect(publisher.publish).not.toHaveBeenCalled();
+  });
+
+  it('preserves originals on rejection, unexpected signer changes, and duplicate times for identical posts', async () => {
+    const original = event();
+    await service.add([original]);
+    now += 10_000;
+    const duplicate = event();
+    await service.add([duplicate]);
+    const [post] = service.posts();
+    await expect(service.reschedule(post, duplicate.created_at, sign)).rejects.toThrow();
+    await expect(service.reschedule(post, duplicate.created_at + 1,
+      async () => { throw new Error('Declined'); })).rejects.toThrow('Declined');
+    await expect(service.reschedule(post, duplicate.created_at + 2,
+      async unsigned => sign({ ...unsigned, content: 'changed' }))).rejects.toThrow();
+    await service.refresh();
+    expect(service.posts().map(post => post.id)).toEqual([original.id, duplicate.id]);
+  });
+
+  it('does not reinsert a post canceled while waiting for the signer', async () => {
+    const original = event();
+    await service.add([original]);
+    await expect(service.reschedule(service.posts()[0], original.created_at + 60, async unsigned => {
+      await service.cancel(original.id);
+      return sign(unsigned);
+    })).rejects.toThrow();
+    await service.refresh();
+    expect(service.posts()).toEqual([]);
+  });
+
+  it('blocks scheduling past expiration and retains expired posts without sending on late launch', async () => {
+    const expiration = now / 1000 + 120;
+    const signed = finalizeEvent({ kind: 1, content: 'Temporary', created_at: expiration - 60,
+      tags: [['expiration', String(expiration)]] }, secret);
+    await service.add([signed]);
+    await expect(service.reschedule(service.posts()[0], expiration, sign)).rejects.toThrow();
+    now = expiration * 1000;
+    await service.processDue();
+    expect(publisher.publish).not.toHaveBeenCalled();
+    expect(service.posts()[0].attempts).toBe(0);
   });
 
   it('rejects past dates, invalid signatures, and missing destinations', async () => {

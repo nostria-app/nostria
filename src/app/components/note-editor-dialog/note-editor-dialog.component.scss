@@ -2362,15 +2362,20 @@
   background: var(--mat-sys-surface-container);
   color: var(--mat-sys-on-surface);
 
-  p { margin: 0; color: var(--mat-sys-on-surface-variant); }
+  flex-shrink: 0;
+  p { margin: 0; color: var(--mat-sys-on-surface-variant); font: var(--mat-sys-body-small); }
 
-  .schedule-fields {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-
-    mat-form-field { min-width: 0; }
+  .schedule-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    font: var(--mat-sys-label-large);
   }
+}
+
+.dialog-content-wrapper.scrollable .content-editor-section {
+  min-height: 100px;
 }
 
 .schedule-active {
