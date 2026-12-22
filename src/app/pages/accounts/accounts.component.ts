@@ -30,6 +30,7 @@ import { NostrService } from '../../services/nostr.service';
 import { LoggerService } from '../../services/logger.service';
 import { NPubPipe } from '../../pipes/npub.pipe';
 import { LayoutService } from '../../services/layout.service';
+import { PlatformService } from '../../services/platform.service';
 import { AccountStateService } from '../../services/account-state.service';
 import { UtilitiesService } from '../../services/utilities.service';
 import { CryptoEncryptionService, EncryptedData } from '../../services/crypto-encryption.service';
@@ -86,6 +87,7 @@ export class AccountsComponent implements OnInit, OnDestroy {
   layout = inject(LayoutService);
   private dialog = inject(MatDialog);
   private logger = inject(LoggerService);
+  readonly platform = inject(PlatformService);
   accountState = inject(AccountStateService);
   utilities = inject(UtilitiesService);
   crypto = inject(CryptoEncryptionService);

@@ -1,7 +1,11 @@
 import { effect, inject, signal, PLATFORM_ID, Service } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import { AccountStateService } from './account-state.service';
+import { NostrService } from './nostr.service';
+import { addPluginListener, invoke, isTauri } from '@tauri-apps/api/core';
 import { PlatformService } from './platform.service';
 import { LoggerService } from './logger.service';
 import { StoreDebugService } from './store-debug.service';
@@ -40,7 +44,10 @@ const EXTERNAL_PAYMENT_URL = 'https://nostria.app/premium';
  * Store product ID mapping.
  * These IDs must match those configured in Google Play Console and App Store Connect.
  */
-const STORE_PRODUCTS: StoreProduct[] = [
+export const STORE_PRODUCTS: readonly StoreProduct[] = [
+  { productId: 'nostria_basic_monthly', tier: 'basic', billingCycle: 'monthly' },
+  { productId: 'nostria_basic_quarterly', tier: 'basic', billingCycle: 'quarterly' },
+  { productId: 'nostria_basic_yearly', tier: 'basic', billingCycle: 'yearly' },
   { productId: 'nostria_premium_monthly', tier: 'premium', billingCycle: 'monthly' },
   { productId: 'nostria_premium_quarterly', tier: 'premium', billingCycle: 'quarterly' },
   { productId: 'nostria_premium_yearly', tier: 'premium', billingCycle: 'yearly' },
@@ -149,6 +156,8 @@ interface AppStorePurchaseResponse {
   /** Two-letter storefront country code of the signed-in store account */
   storefront?: string;
   purchases?: Array<{
+    jwsRepresentation?: string;
+    appAccountToken?: string;
     transactionId?: string;
     originalTransactionId?: string;
     productId?: string;
@@ -206,6 +215,8 @@ export interface VerifyStorePurchaseOptions {
  */
 @Service()
 export class InAppPurchaseService {
+  private readonly accounts = inject(AccountStateService);
+  private readonly nostr = inject(NostrService);
   private readonly platformService = inject(PlatformService);
   private readonly logger = inject(LoggerService);
   private readonly snackBar = inject(MatSnackBar);
@@ -232,6 +243,8 @@ export class InAppPurchaseService {
   /** Pending resolvers for non-purchase native actions (restore / getProducts) */
   private appStoreActionResolvers = new Map<string, (response: AppStorePurchaseResponse) => void>();
 
+  private readonly verifying = new Map<string, Promise<boolean>>();
+
   constructor() {
     if (!this.isBrowser) {
       return;
@@ -246,6 +259,13 @@ export class InAppPurchaseService {
       if (this.platformService.canPayWithAppStore() && !this.appStoreInitAttempted) {
         this.appStoreInitAttempted = true;
         this.initAppStoreBilling();
+      }
+    });
+
+    effect(() => {
+      if (this.appStoreAvailable() && this.isTauriShell() && this.accounts.initialized()) {
+        const pubkey = this.accounts.pubkey();
+        if (pubkey) void this.recoverUnfinished(pubkey);
       }
     });
   }
@@ -298,7 +318,6 @@ export class InAppPurchaseService {
     try {
       // Tauri iOS shell: StoreKit is exposed through the `storekit` Tauri plugin.
       if (this.isTauriShell()) {
-        this.appStoreAvailable.set(true);
         this.logger.info('App Store billing available via Tauri StoreKit plugin');
         this.debug.success('bridge', 'Tauri StoreKit plugin detected', {
           appContext: this.platformService.appContext(),
@@ -306,7 +325,14 @@ export class InAppPurchaseService {
         });
 
         void invoke<Record<string, unknown>>('plugin:storekit|initialize')
-          .then(result => this.debug.info('bridge', 'StoreKit plugin initialized', result))
+          .then(result => {
+            this.appStoreAvailable.set(true);
+            this.debug.info('bridge', 'StoreKit plugin initialized', result);
+            return addPluginListener('storekit', 'transaction_update', () => {
+              const pubkey = this.accounts.pubkey();
+              if (pubkey) void this.recoverUnfinished(pubkey);
+            }).catch(error => this.debug.error('bridge', 'StoreKit listener failed', error));
+          })
           .catch(error => {
             this.appStoreAvailable.set(false);
             this.debug.error('bridge', 'StoreKit plugin initialization failed', error);
@@ -466,7 +492,7 @@ export class InAppPurchaseService {
     command: string,
     payload: Record<string, unknown> = {}
   ): Promise<AppStorePurchaseResponse> {
-    this.debug.info(action, `Invoking ${command}`, payload);
+    this.debug.info(action, `Invoking ${command}`);
 
     try {
       return await invoke<AppStorePurchaseResponse>(command, payload);
@@ -481,7 +507,7 @@ export class InAppPurchaseService {
    * Send a non-purchase action ('restore' / 'getproducts') to the native shell.
    */
   private postAppStoreAction(
-    action: 'restore' | 'getproducts',
+    action: 'restore' | 'getproducts' | 'finish',
     responseAction: string,
     payload: Record<string, unknown> = {},
     timeoutMs = 30000
@@ -510,7 +536,7 @@ export class InAppPurchaseService {
         resolve(response);
       });
 
-      this.debug.info(action, 'Posting action to native shell', payload);
+      this.debug.info(action, 'Posting action to native shell');
       handler.postMessage({ action, ...payload });
     });
   }
@@ -559,7 +585,7 @@ export class InAppPurchaseService {
       : await this.postAppStoreAction('restore', 'restore', {}, 60000);
 
     if (response.success) {
-      this.debug.success('restore', `Restored ${response.purchases?.length ?? 0} entitlement(s)`, response.purchases);
+      this.debug.success('restore', `Restored ${response.purchases?.length ?? 0} entitlement(s)`);
     } else {
       this.debug.error('restore', response.error || 'Restore failed');
     }
@@ -575,7 +601,7 @@ export class InAppPurchaseService {
     this.debug.info('backend', 'Fetching store config', url);
 
     try {
-      const response = await fetch(url);
+      const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
       if (!response.ok) {
         this.debug.error('backend', `Store config request failed (${response.status})`);
         return null;
@@ -804,8 +830,15 @@ export class InAppPurchaseService {
    * @returns Purchase result with transaction ID for server-side verification
    */
   async purchaseWithAppStore(productId: string): Promise<PurchaseResult> {
+    const pubkey = this.accounts.pubkey();
+    if (!this.platformService.canPayWithAppStore() || !pubkey ||
+        !this.accounts.canSign() || this.purchasing() ||
+        !STORE_PRODUCTS.some(product => product.productId === productId)) {
+      return { success: false };
+    }
+    const appAccountToken = this.appleAccountToken(pubkey);
     if (this.isTauriShell()) {
-      return this.purchaseWithTauriStoreKit(productId);
+      return this.purchaseWithTauriStoreKit(productId, appAccountToken);
     }
 
     const webkit = (window as unknown as { webkit?: { messageHandlers?: WebKitHandlers } }).webkit;
@@ -826,11 +859,15 @@ export class InAppPurchaseService {
     try {
       return await new Promise<PurchaseResult>((resolve) => {
         // Set up the resolve callback before posting the message
-        this.appStorePurchaseResolve = resolve;
+        const complete = (result: PurchaseResult) => {
+          clearTimeout(timeout);
+          resolve(result);
+        };
+        this.appStorePurchaseResolve = complete;
 
         // Set a timeout in case the native shell never responds
         const timeout = setTimeout(() => {
-          if (this.appStorePurchaseResolve === resolve) {
+          if (this.appStorePurchaseResolve === complete) {
             this.appStorePurchaseResolve = null;
             this.purchasing.set(false);
             this.debug.error('purchase', 'App Store purchase timed out after 120s');
@@ -838,16 +875,11 @@ export class InAppPurchaseService {
           }
         }, 120000); // 2 minute timeout
 
-        // Override resolve to also clear the timeout
-        this.appStorePurchaseResolve = (result: PurchaseResult) => {
-          clearTimeout(timeout);
-          resolve(result);
-        };
-
         // Send purchase request to native iOS shell
         handler.postMessage({
           action: 'purchase',
           productId,
+          appAccountToken,
         });
 
         this.logger.info('App Store purchase initiated:', productId);
@@ -868,7 +900,7 @@ export class InAppPurchaseService {
    * Purchase a subscription through the Tauri `storekit` plugin (Tauri iOS shell).
    * Unlike the WebKit bridge, the plugin resolves the invoke promise directly.
    */
-  private async purchaseWithTauriStoreKit(productId: string): Promise<PurchaseResult> {
+  private async purchaseWithTauriStoreKit(productId: string, appAccountToken: string): Promise<PurchaseResult> {
     this.debug.info('purchase', `Starting App Store purchase for ${productId}`, {
       appContext: this.platformService.appContext(),
       bridge: 'tauri-storekit',
@@ -878,7 +910,7 @@ export class InAppPurchaseService {
 
     try {
       const response = await this.invokeNativeStore('purchase', 'plugin:storekit|purchase', {
-        request: { productId },
+        request: { productId, appAccountToken },
       });
 
       // Prefer JWS for backend verification; fall back to transaction id.
@@ -957,6 +989,7 @@ export class InAppPurchaseService {
     tier?: string,
     billingCycle?: string
   ): void {
+    if (this.platformService.canPayWithAppStore()) return;
     const url = new URL(EXTERNAL_PAYMENT_URL);
     url.searchParams.set('pubkey', pubkey);
     if (tier) {
@@ -989,6 +1022,7 @@ export class InAppPurchaseService {
     tier?: string,
     duration?: number
   ): void {
+    if (this.platformService.canPayWithAppStore()) return;
     const url = new URL(EXTERNAL_PAYMENT_URL);
     url.searchParams.set('pubkey', pubkey);
     url.searchParams.set('gift', recipientPubkey);
@@ -1008,6 +1042,49 @@ export class InAppPurchaseService {
     );
   }
 
+  // UUIDv8 shared with StorePurchaseService. Do not expose a raw Nostr key to StoreKit.
+  private appleAccountToken(pubkey: string): string {
+    const bytes = sha256(utf8ToBytes(`nostria:app-store:${pubkey}`));
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = bytesToHex(bytes);
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+  }
+
+  private async recoverUnfinished(pubkey: string): Promise<void> {
+    const response = await this.invokeNativeStore('unfinished', 'plugin:storekit|unfinished');
+    if (!response.success) return;
+    const token = this.appleAccountToken(pubkey);
+    for (const purchase of response.purchases ?? []) {
+      if (purchase.appAccountToken === token && this.accounts.pubkey() === pubkey) {
+        await this.activateApplePurchase(purchase, pubkey);
+      }
+    }
+  }
+
+  async restoreSubscription(pubkey: string): Promise<'active' | 'empty' | 'failed'> {
+    if (!pubkey || !this.platformService.canPayWithAppStore()) return 'failed';
+    const response = await this.restoreAppStorePurchases();
+    if (!response.success) return 'failed';
+    const purchases = response.purchases?.filter(p =>
+      STORE_PRODUCTS.some(product => product.productId === p.productId)
+    );
+    if (!purchases?.length) return 'empty';
+    for (const purchase of purchases) {
+      if (await this.activateApplePurchase(purchase, pubkey)) return 'active';
+    }
+    return 'failed';
+  }
+
+  private async activateApplePurchase(
+    purchase: NonNullable<AppStorePurchaseResponse['purchases']>[number],
+    pubkey: string
+  ): Promise<boolean> {
+    const token = purchase.jwsRepresentation || purchase.transactionId;
+    if (!token || !purchase.productId) return false;
+    return this.verifyPurchaseWithBackend(token, pubkey, 'app-store', { productId: purchase.productId });
+  }
+
   /**
    * Verify a store purchase with the Nostria backend.
    * The backend will validate the purchase token with the store
@@ -1019,6 +1096,24 @@ export class InAppPurchaseService {
    * @param options Optional productId / username for account activation
    */
   async verifyPurchaseWithBackend(
+    purchaseToken: string,
+    pubkey: string,
+    store: 'play-store' | 'app-store',
+    options?: VerifyStorePurchaseOptions
+  ): Promise<boolean> {
+    const key = `${store}:${pubkey}:${purchaseToken}`;
+    const pending = this.verifying.get(key);
+    if (pending) return pending;
+    const request = this.verifyAndFinish(purchaseToken, pubkey, store, options);
+    this.verifying.set(key, request);
+    try {
+      return await request;
+    } finally {
+      this.verifying.delete(key);
+    }
+  }
+
+  private async verifyAndFinish(
     purchaseToken: string,
     pubkey: string,
     store: 'play-store' | 'app-store',
@@ -1036,9 +1131,16 @@ export class InAppPurchaseService {
     });
 
     try {
+      const headers = new Headers({ 'Content-Type': 'application/json' });
+      if (store === 'app-store') {
+        if (this.accounts.pubkey() !== pubkey) return false;
+        const auth = await this.nostr.getNIP98AuthToken({ url, method: 'POST' });
+        headers.set('Authorization', `Nostr ${auth}`);
+      }
       const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
+        signal: AbortSignal.timeout(30000),
         body: JSON.stringify({
           purchaseToken,
           pubkey,
@@ -1057,6 +1159,19 @@ export class InAppPurchaseService {
       }
 
       const result = await response.json().catch(() => ({}));
+      if (store === 'app-store') {
+        if (result.success !== true || result.store !== store || result.productId !== options?.productId ||
+            !result.transactionId || result.account?.pubkey !== pubkey || !(result.account.expires > Date.now())) {
+          return false;
+        }
+        this.accounts.addSubscription(result.account);
+        const request = { transactionId: result.transactionId };
+        if (this.isTauriShell()) {
+          await this.invokeNativeStore('finish', 'plugin:storekit|finish', { request });
+        } else {
+          await this.postAppStoreAction('finish', 'finish', request);
+        }
+      }
       this.debug.success('verify', 'Backend verification succeeded', {
         alreadyProcessed: (result as { alreadyProcessed?: boolean }).alreadyProcessed,
         transactionId: (result as { transactionId?: string }).transactionId,

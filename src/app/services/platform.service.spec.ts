@@ -13,6 +13,14 @@ describe('PlatformService', () => {
     expect(service).toBeTruthy();
   });
 
+  it('keeps native iOS on StoreKit even when debug settings simulate web checkout', () => {
+    service.isNativeIOS.set(true);
+    service.simulatedAppContext.set('web');
+    expect(service.appContext()).toBe('native-ios');
+    expect(service.paymentPlatform()).toBe('app-store');
+    expect(service.canPayWithBitcoin()).toBe(false);
+  });
+
   describe('hasModifierKey', () => {
     it('should return true for Alt key on Windows/Linux', () => {
       // Mock non-Mac platform

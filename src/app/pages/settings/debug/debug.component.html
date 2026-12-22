@@ -30,6 +30,7 @@
       </div>
     </div>
 
+    @if (!platform.isNativeIOS()) {
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Simulate Platform</mat-label>
       <mat-select [ngModel]="platform.simulatedAppContext()" (selectionChange)="setSimulatedPlatform($event.value)">
@@ -46,8 +47,10 @@
           platform.paymentPlatform() }}</strong></span>
     </div>
     }
+    }
   </div>
 
+  @if (!platform.isNativeIOS()) {
   <div class="debug-section store-testing-section">
     <h3>Store Payments (Debug)</h3>
     <p class="setting-description">
@@ -80,4 +83,5 @@
       }
     </button>
   </div>
+  }
 </div>

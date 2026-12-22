@@ -9,6 +9,11 @@ struct GetProductsArgs: Decodable {
 
 struct PurchaseArgs: Decodable {
     let productId: String
+    let appAccountToken: UUID
+}
+
+struct FinishArgs: Decodable {
+    let transactionId: String
 }
 
 enum StoreKitPluginError: LocalizedError {
@@ -35,15 +40,15 @@ class StoreKitPlugin: Plugin {
         updatesTask?.cancel()
     }
 
-    /// Finishes renewals and interrupted purchases so StoreKit stays in sync.
+    /// Notify the app without acknowledging delivery before backend activation.
     @available(iOS 15.0, *)
     private func startTransactionListener() {
         guard updatesTask == nil else { return }
 
-        updatesTask = Task.detached {
+        updatesTask = Task { [weak self] in
             for await update in Transaction.updates {
-                if let transaction = try? Self.checkVerified(update) {
-                    await transaction.finish()
+                if case .verified = update {
+                    self?.trigger("transaction_update", data: JSObject())
                 }
             }
         }
@@ -76,7 +81,7 @@ class StoreKitPlugin: Plugin {
 
         Task {
             do {
-                let products = try await Product.products(for: Set(args.productIds))
+                let products = try await Product.products(for: Set(args.productIds)).filter { $0.type == .autoRenewable }
                 let details: [[String: Any]] = products.map { product in
                     [
                         "productId": product.id,
@@ -116,13 +121,12 @@ class StoreKitPlugin: Plugin {
                     throw StoreKitPluginError.productNotFound(args.productId)
                 }
 
-                let result = try await product.purchase()
+                let result = try await product.purchase(options: [.appAccountToken(args.appAccountToken)])
 
                 switch result {
                 case .success(let verification):
                     let transaction = try Self.checkVerified(verification)
                     let jws = verification.jwsRepresentation
-                    await transaction.finish()
 
                     invoke.resolve([
                         "success": true,
@@ -161,6 +165,46 @@ class StoreKitPlugin: Plugin {
                     "error": error.localizedDescription,
                 ])
             }
+        }
+    }
+
+    @objc public func unfinished(_ invoke: Invoke) throws {
+        guard #available(iOS 15.0, *) else {
+            invoke.reject(StoreKitPluginError.unsupportedOS.localizedDescription)
+            return
+        }
+        Task {
+            var purchases: [[String: Any]] = []
+            for await result in Transaction.unfinished {
+                guard case .verified(let transaction) = result,
+                      let token = transaction.appAccountToken,
+                      transaction.revocationDate == nil, !transaction.isUpgraded,
+                      let expiry = transaction.expirationDate, expiry > Date() else { continue }
+                purchases.append([
+                    "productId": transaction.productID,
+                    "appAccountToken": token.uuidString.lowercased(),
+                    "transactionId": String(transaction.id),
+                    "jwsRepresentation": result.jwsRepresentation,
+                ])
+            }
+            invoke.resolve(["success": true, "purchases": purchases])
+        }
+    }
+
+    @objc public func finish(_ invoke: Invoke) throws {
+        guard #available(iOS 15.0, *) else {
+            invoke.reject(StoreKitPluginError.unsupportedOS.localizedDescription)
+            return
+        }
+        let args = try invoke.parseArgs(FinishArgs.self)
+        Task {
+            for await result in Transaction.unfinished {
+                if case .verified(let transaction) = result, String(transaction.id) == args.transactionId {
+                    await transaction.finish()
+                    break
+                }
+            }
+            invoke.resolve(["success": true])
         }
     }
 

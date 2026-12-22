@@ -21,7 +21,7 @@
     }
 
     <!-- Gift Premium Button - Only show if user doesn't have premium -->
-    @if (!isPremium()) {
+    @if (!isPremium() && !platform.canPayWithAppStore()) {
     <button mat-icon-button class="hide-small" matTooltip="Gift Premium subscription" (click)="giftPremium()">
       <mat-icon>card_giftcard</mat-icon>
     </button>
@@ -54,7 +54,7 @@
       }
 
       <!-- Gift Premium - Only show if user doesn't have premium -->
-      @if (!isPremium()) {
+      @if (!isPremium() && !platform.canPayWithAppStore()) {
       <button mat-menu-item class="show-small" (click)="giftPremium()">
         <mat-icon>card_giftcard</mat-icon>
         <span>Gift Premium</span>

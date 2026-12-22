@@ -21,6 +21,7 @@ import { CreatePayment$Params } from '../../../api/fn/payment/create-payment';
 import { ApplicationService } from '../../../services/application.service';
 import { LoggerService } from '../../../services/logger.service';
 import { PlatformService } from '../../../services/platform.service';
+import { AppStoreSubscriptionComponent } from '../app-store-subscription.component';
 import { InAppPurchaseService } from '../../../services/in-app-purchase.service';
 import { environment } from '../../../../environments/environment';
 import { UsernameService } from '../../../services/username';
@@ -60,6 +61,7 @@ const STORAGE_FEATURE_RANK: Record<string, number> = {
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-upgrade',
   imports: [
+    AppStoreSubscriptionComponent,
     FormsModule,
     ReactiveFormsModule,
     MatStepperModule,
@@ -78,8 +80,6 @@ const STORAGE_FEATURE_RANK: Record<string, number> = {
   styleUrl: './upgrade.component.scss',
 })
 export class UpgradeComponent implements OnDestroy {
-  private static readonly APP_STORE_MONTHLY_PRICE_CENTS = 999;
-
   private destroy$ = new Subject<void>();
   private formBuilder = inject(FormBuilder);
   private snackBar = inject(MatSnackBar);
@@ -111,20 +111,14 @@ export class UpgradeComponent implements OnDestroy {
   tiers = signal<TierDisplay[]>([]);
   selectedTier = signal<TierDisplay | null>(null);
   selectedPaymentOption = signal<'monthly' | 'quarterly' | 'yearly' | null>('yearly');
-  selectedPaymentMethod = signal<'lightning' | 'play-store' | 'app-store' | 'external' | null>(null);
+  selectedPaymentMethod = signal<'lightning' | 'play-store' | 'external' | null>(null);
   paymentInvoice = signal<PaymentInvoice | null>(null);
   invoiceExpiresIn = signal<string>('15');
   isGeneratingInvoice = signal<boolean>(false);
   isPaymentCompleted = signal<boolean>(false);
   paymentCheckInterval = signal<number | null>(null);
 
-  readonly storeSingleSubscriptionMode = computed(
-    () => this.platform.canPayWithPlayStore() || this.platform.canPayWithAppStore()
-  );
-
-  readonly appStoreMonthlyPriceOverride = computed(
-    () => this.platform.canPayWithAppStore() && this.storeSingleSubscriptionMode()
-  );
+  readonly storeSingleSubscriptionMode = this.platform.canPayWithPlayStore;
 
   readonly planTiers = computed(() => {
     const allTiers = this.tiers().filter(tier => tier.key !== 'free');
@@ -136,24 +130,8 @@ export class UpgradeComponent implements OnDestroy {
 
   /** Available payment methods based on platform detection */
   availablePaymentMethods = computed(() => {
-    const methods: { key: 'lightning' | 'play-store' | 'app-store' | 'external'; label: string; icon: string; description: string; recommended: boolean }[] = [];
+    const methods: { key: 'lightning' | 'play-store' | 'external'; label: string; icon: string; description: string; recommended: boolean }[] = [];
 
-    // App Store builds must sell digital subscriptions via IAP only (App Review 3.1.1).
-    // Do not offer Lightning or external browser checkout as alternatives on iOS.
-    if (this.platform.canPayWithAppStore()) {
-      methods.push({
-        key: 'app-store',
-        label: 'App Store',
-        icon: 'storefront',
-        description: this.iap.appStoreAvailable()
-          ? 'Pay through Apple App Store'
-          : 'App Store billing is loading…',
-        recommended: true,
-      });
-      return methods;
-    }
-
-    // Play Store billing when available on Android native
     if (this.platform.canPayWithPlayStore()) {
       methods.push({
         key: 'play-store',
@@ -207,7 +185,7 @@ export class UpgradeComponent implements OnDestroy {
 
       return {
         ...price,
-        priceCents: this.getEffectivePriceCents(price.priceCents, period),
+        priceCents: price.priceCents || 0,
         currency: price.currency || 'USD',
       };
     }
@@ -225,6 +203,7 @@ export class UpgradeComponent implements OnDestroy {
   });
 
   constructor() {
+    if (this.platform.canPayWithAppStore()) return;
     effect(() => {
       if (this.accountState.initialized()) {
         // Fetch tiers from API
@@ -332,7 +311,7 @@ export class UpgradeComponent implements OnDestroy {
    * Called when user selects a payment method in Step 3.
    * If Lightning is selected, generate the invoice immediately.
    */
-  selectPaymentMethod(method: 'lightning' | 'play-store' | 'app-store' | 'external') {
+  selectPaymentMethod(method: 'lightning' | 'play-store' | 'external') {
     this.selectedPaymentMethod.set(method);
     // If switching to Lightning and we don't have an invoice yet, generate one
     if (method === 'lightning' && !this.paymentInvoice()) {
@@ -348,9 +327,6 @@ export class UpgradeComponent implements OnDestroy {
     switch (method) {
       case 'play-store':
         this.purchaseWithPlayStore();
-        break;
-      case 'app-store':
-        this.purchaseWithAppStore();
         break;
       case 'external':
         this.openExternalPayment();
@@ -371,6 +347,7 @@ export class UpgradeComponent implements OnDestroy {
   }
 
   async generatePaymentInvoice() {
+    if (this.platform.canPayWithAppStore()) return;
     const selectedTier = this.selectedTier();
     const selectedPaymentOption = this.selectedPaymentOption();
     if (!selectedTier || !selectedPaymentOption) return;
@@ -615,67 +592,6 @@ export class UpgradeComponent implements OnDestroy {
   }
 
   /**
-   * Purchase via Apple App Store / StoreKit.
-   * Uses the native iOS bridge to trigger a StoreKit purchase.
-   */
-  async purchaseWithAppStore() {
-    this.iap.debug.info('flow', 'Upgrade: App Store purchase requested');
-
-    if (!this.iap.appStoreAvailable()) {
-      this.iap.debug.error('flow', 'Upgrade aborted: App Store bridge not ready');
-      this.snackBar.open(
-        'App Store billing is not ready yet. Please try again in a moment.',
-        'Close',
-        { duration: 5000 }
-      );
-      return;
-    }
-
-    const productId = this.iap.getPrimaryStoreSubscriptionProductId();
-    const username = this.usernameFormGroup.get('username')?.value || undefined;
-    this.iap.debug.info('flow', 'Upgrade: selected product', { productId, username });
-
-    const result = await this.iap.purchaseWithAppStore(productId);
-    if (result.success && result.purchaseToken) {
-      // Verify the purchase with our backend (activates subscription + username when provided)
-      const verified = await this.iap.verifyPurchaseWithBackend(
-        result.purchaseToken,
-        this.accountState.pubkey(),
-        'app-store',
-        {
-          productId,
-          username,
-          // purchaseToken is the JWS when returned by StoreKit 2
-          jwsRepresentation: result.purchaseToken.includes('.')
-            ? result.purchaseToken
-            : undefined,
-        }
-      );
-
-      if (verified) {
-        this.stepComplete.set({ ...this.stepComplete(), 2: true, 3: true });
-        this.isPaymentCompleted.set(true);
-        await this.accountState.changeAccount(this.accountState.account());
-        this.iap.debug.success('flow', 'Upgrade complete, account refreshed');
-
-        this.snackBar.open('Payment successful! Your premium account is now active.', 'Great!', {
-          duration: 8000,
-        });
-        setTimeout(() => this.currentStep.set(3), 1000);
-      } else {
-        this.iap.debug.error('flow', 'Upgrade: purchase succeeded but backend verification failed');
-        this.snackBar.open(
-          'Purchase completed but verification failed. Please contact support.',
-          'Close',
-          { duration: 8000 }
-        );
-      }
-    } else if (result.error && result.error !== 'Purchase cancelled by user') {
-      this.snackBar.open(`Purchase failed: ${result.error}`, 'Close', { duration: 5000 });
-    }
-  }
-
-  /**
    * Open external payment URL (fallback for any platform).
    */
   openExternalPayment() {
@@ -741,7 +657,7 @@ export class UpgradeComponent implements OnDestroy {
   getPricing(tier: TierDetails, period: 'monthly' | 'quarterly' | 'yearly'): PricingDisplay {
     const price = tier.pricing?.[period];
     if (!price) return { pricePerMonth: '', totalPrice: '', currency: '', period: '' };
-    const priceCents = this.getEffectivePriceCents(price.priceCents, period);
+    const priceCents = price.priceCents || 0;
     const months = period === 'yearly' ? 12 : period === 'quarterly' ? 3 : 1;
     return {
       pricePerMonth: priceCents
@@ -751,15 +667,5 @@ export class UpgradeComponent implements OnDestroy {
       currency: price.currency || 'USD',
       period: period === 'yearly' ? '12 months' : period === 'quarterly' ? '3 months' : '1 month',
     };
-  }
-
-  private getEffectivePriceCents(
-    priceCents: number | null | undefined,
-    period: 'monthly' | 'quarterly' | 'yearly'
-  ): number {
-    if (period === 'monthly' && this.appStoreMonthlyPriceOverride()) {
-      return UpgradeComponent.APP_STORE_MONTHLY_PRICE_CENTS;
-    }
-    return priceCents || 0;
   }
 }

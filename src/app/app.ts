@@ -914,6 +914,12 @@ export class App implements OnInit, OnDestroy {
       return;
     }
 
+    if (this.platformService.isNativeIOS()) {
+      void import('./services/in-app-purchase.service').then(({ InAppPurchaseService }) =>
+        this.injector.get(InAppPurchaseService)
+      );
+    }
+
     // Safety net: Auto-reload if the app hasn't initialized after 20 seconds.
     // This handles edge cases where Angular bootstraps but services hang during init.
     // Only attempts once per session to avoid reload loops on truly broken states.

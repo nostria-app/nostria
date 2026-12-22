@@ -5,6 +5,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTooltipModule } from '@angular/material/tooltip';
 
+import { PlatformService } from '../../services/platform.service';
 import { LocalSettingsService } from '../../services/local-settings.service';
 import { RightPanelService } from '../../services/right-panel.service';
 import { SettingLoggingComponent } from './sections/logging.component';
@@ -47,10 +48,12 @@ import { SettingsLinkCardComponent } from './sections/settings-link-card.compone
           description="Relay statistics, all relays, and cluster analysis for troubleshooting."
           (activated)="openLogs()" />
 
+        @if (!platform.isNativeIOS()) {
         <app-settings-link-card icon="code" i18n-title="@@settings.sections.debug" title="Debug"
           i18n-description="@@settings.debug.description"
           description="Platform simulation and developer-focused payment flow testing tools."
           (activated)="openDebug()" />
+        }
       </div>
     </div>
   `,
@@ -77,6 +80,7 @@ import { SettingsLinkCardComponent } from './sections/settings-link-card.compone
   `],
 })
 export class LogsDebugSettingsComponent {
+  readonly platform = inject(PlatformService);
   readonly localSettings = inject(LocalSettingsService);
   private readonly rightPanel = inject(RightPanelService);
   private readonly router = inject(Router);

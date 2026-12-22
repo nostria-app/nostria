@@ -213,6 +213,7 @@
         </mat-card>
         }
 
+        @if (!platform.canPayWithAppStore()) {
         <!-- Donation Card -->
         <mat-card class="donation-card">
           <mat-card-header>
@@ -256,6 +257,7 @@
             </div>
           </mat-card-content>
         </mat-card>
+        }
 
         <!-- NWC Providers -->
         <mat-card class="nwc-providers-card">

@@ -39,6 +39,7 @@
 
         @if (settings.settings().aiEnabled) {
         <div class="features-grid">
+          @if (!platform.canPayWithAppStore()) {
           <mat-card class="settings-card provider-card provider-card-wide">
             <mat-card-header>
               <mat-card-title>Nostria Grok Credits</mat-card-title>
@@ -108,6 +109,7 @@
               }
             </mat-card-content>
           </mat-card>
+          }
 
           <mat-card class="settings-card">
             <mat-card-header>

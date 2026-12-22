@@ -1,3 +1,6 @@
+@if (platform.canPayWithAppStore()) {
+  <app-store-subscription />
+} @else {
 <div class="renew-container">
   <h1 class="renew-title">
     @if (isExpired()) {
@@ -277,30 +280,6 @@
       </div>
     </div>
 
-    } @else if (selectedPaymentMethod() === 'app-store') {
-    <!-- Apple App Store payment -->
-    <div class="payment-method-content">
-      <div class="store-payment-container">
-        <mat-icon class="store-icon">storefront</mat-icon>
-        <p>Your renewal will be processed through the App Store.</p>
-        <button mat-flat-button (click)="purchaseWithAppStore()"
-          [disabled]="iap.purchasing() || !iap.appStoreAvailable()">
-          @if (iap.purchasing()) {
-          <span class="payment-button-content">
-            <mat-spinner diameter="20"></mat-spinner>
-            <span>Processing...</span>
-          </span>
-          }
-          @if (!iap.purchasing()) {
-          <span class="payment-button-content">
-            <mat-icon>shopping_cart</mat-icon>
-            <span>Purchase with App Store</span>
-          </span>
-          }
-        </button>
-      </div>
-    </div>
-
     } @else if (selectedPaymentMethod() === 'external') {
     <!-- External browser payment -->
     <div class="payment-method-content">
@@ -362,3 +341,4 @@
   }
 </div>
 </div>
+}

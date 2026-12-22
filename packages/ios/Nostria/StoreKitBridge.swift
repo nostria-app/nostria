@@ -11,22 +11,7 @@ final class StoreKitBridge {
     static let shared = StoreKitBridge()
     static let messageHandlerName = "nostriaStoreKit"
 
-    private var updatesTask: Task<Void, Never>?
-
-    private init() {
-        // Finish any unfinished transactions (including renewals) so StoreKit stays in sync.
-        updatesTask = Task {
-            for await update in Transaction.updates {
-                if let transaction = try? Self.checkVerified(update) {
-                    await transaction.finish()
-                }
-            }
-        }
-    }
-
-    deinit {
-        updatesTask?.cancel()
-    }
+    private init() {}
 
     func handle(message: WKScriptMessage, webView: WKWebView) {
         guard let body = message.body as? [String: Any] else {
@@ -42,14 +27,27 @@ final class StoreKitBridge {
 
         switch action {
         case "purchase":
-            guard let productId, !productId.isEmpty else {
+            guard let productId, !productId.isEmpty,
+                  let token = UUID(uuidString: body["appAccountToken"] as? String ?? "") else {
                 postCallback(webView: webView, payload: [
                     "success": false,
                     "error": "Missing productId"
                 ])
                 return
             }
-            Task { await purchase(productId: productId, webView: webView) }
+            Task { await purchase(productId: productId, token: token, webView: webView) }
+
+        case "finish":
+            let id = body["transactionId"] as? String
+            Task {
+                for await result in Transaction.unfinished {
+                    if case .verified(let transaction) = result, String(transaction.id) == id {
+                        await transaction.finish()
+                        break
+                    }
+                }
+                postCallback(webView: webView, payload: ["action": "finish", "success": true])
+            }
 
         case "restore":
             Task { await restore(webView: webView) }
@@ -68,7 +66,7 @@ final class StoreKitBridge {
 
     // MARK: - StoreKit actions
 
-    private func purchase(productId: String, webView: WKWebView) async {
+    private func purchase(productId: String, token: UUID, webView: WKWebView) async {
         do {
             let products = try await Product.products(for: [productId])
             guard let product = products.first else {
@@ -80,14 +78,12 @@ final class StoreKitBridge {
                 return
             }
 
-            let result = try await product.purchase()
+            let result = try await product.purchase(options: [.appAccountToken(token)])
 
             switch result {
             case .success(let verification):
                 let transaction = try Self.checkVerified(verification)
                 let jws = verification.jwsRepresentation
-
-                await transaction.finish()
 
                 postCallback(webView: webView, payload: [
                     "success": true,
@@ -138,7 +134,8 @@ final class StoreKitBridge {
                     restored.append([
                         "transactionId": String(transaction.id),
                         "originalTransactionId": String(transaction.originalID),
-                        "productId": transaction.productID
+                        "productId": transaction.productID,
+                        "jwsRepresentation": result.jwsRepresentation
                     ])
                 }
             }
@@ -159,7 +156,7 @@ final class StoreKitBridge {
 
     private func getProducts(productIds: [String], webView: WKWebView) async {
         do {
-            let products = try await Product.products(for: Set(productIds))
+            let products = try await Product.products(for: Set(productIds)).filter { $0.type == .autoRenewable }
             let details: [[String: Any]] = products.map { product in
                 [
                     "productId": product.id,

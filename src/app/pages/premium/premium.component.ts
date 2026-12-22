@@ -9,6 +9,7 @@ import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { RouterLink } from '@angular/router';
 import { ApplicationService } from '../../services/application.service';
 import { LoggerService } from '../../services/logger.service';
+import { PlatformService } from '../../services/platform.service';
 import { AccountStateService } from '../../services/account-state.service';
 import { MatListModule } from '@angular/material/list';
 import { CommonModule } from '@angular/common';
@@ -40,6 +41,7 @@ import { Subject, takeUntil } from 'rxjs';
 })
 export class PremiumComponent implements OnInit, OnDestroy {
   app = inject(ApplicationService);
+  readonly platform = inject(PlatformService);
   accountState = inject(AccountStateService);
   premiumApi = inject(PremiumApiService);
   private logger = inject(LoggerService);

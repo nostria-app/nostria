@@ -10,10 +10,12 @@
         Explore Plans
       </button>
     </div>
+    @if (!platform.canPayWithAppStore()) {
     <p>
       <br />
       <a href="https://www.nostria.app/premium" target="_blank" rel="noopener noreferrer" mat-flat-button>Learn more</a>
     </p>
+    }
   </div>
 </div>
 } @else {
@@ -89,8 +91,12 @@
       </button>
       } @else {
       <button mat-flat-button [routerLink]="['/premium/renew']" class="renew-button">
-        <mat-icon>add_circle</mat-icon>
+        <mat-icon>{{ platform.canPayWithAppStore() ? 'settings' : 'add_circle' }}</mat-icon>
+        @if (platform.canPayWithAppStore()) {
+        <span i18n="@@iap.manage">Manage Subscriptions</span>
+        } @else {
         Extend Subscription
+        }
       </button>
       }
     </mat-card-actions>

@@ -21,6 +21,7 @@ import { CustomDialogService } from '../../../services/custom-dialog.service';
 import { PanelActionsService } from '../../../services/panel-actions.service';
 import { RightPanelService } from '../../../services/right-panel.service';
 import { PanelNavigationService } from '../../../services/panel-navigation.service';
+import { PlatformService } from '../../../services/platform.service';
 import { GrokHostedPayment } from '../../../services/grok-api.service';
 
 interface StandardPromptItem {
@@ -185,6 +186,7 @@ export class AiSettingsComponent implements OnInit, OnDestroy {
   readonly grokConfigLoading = this.aiService.grokConfigLoading;
   readonly grokStatusLoading = this.aiService.grokStatusLoading;
   readonly grokError = this.aiService.grokError;
+  readonly platform = inject(PlatformService);
   readonly grokHasHostedAccess = this.aiService.hasHostedGrokAccess;
   readonly nostriaModels = signal<string[]>([]);
   readonly nostriaModelsLoading = signal(false);

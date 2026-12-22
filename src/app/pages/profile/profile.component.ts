@@ -52,6 +52,7 @@ import { LayoutService } from '../../services/layout.service';
 import { ProfileHeaderComponent } from './profile-header/profile-header.component';
 import { ApplicationService } from '../../services/application.service';
 import { MediaPreviewDialogComponent } from '../../components/media-preview-dialog/media-preview.component';
+import { PlatformService } from '../../services/platform.service';
 import { AccountStateService } from '../../services/account-state.service';
 import { NostrRecord } from '../../interfaces';
 import { DataService, DeepDiscoveryStatus } from '../../services/data.service';
@@ -167,6 +168,7 @@ export class ProfileComponent implements OnDestroy, AfterViewInit {
   private platformId = inject(PLATFORM_ID);
   layoutService = inject(LayoutService);
   profileState = inject(PROFILE_STATE);
+  readonly platform = inject(PlatformService);
   accountState = inject(AccountStateService);
   readonly utilities = inject(UtilitiesService);
   private readonly url = inject(UrlUpdateService);

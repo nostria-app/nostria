@@ -8,6 +8,7 @@ import {
   FeaturedFeedCardStats,
 } from './account-local-state.service';
 import { AccountStateService } from './account-state.service';
+import { PlatformService } from './platform.service';
 import { DatabaseService } from './database.service';
 import { LoggerService } from './logger.service';
 import { UtilitiesService } from './utilities.service';
@@ -81,6 +82,7 @@ const ARTICLE_LIMIT = 3;
 
 @Service()
 export class FeaturedFeedCardsService {
+  private readonly platform = inject(PlatformService);
   private readonly accountState = inject(AccountStateService);
   private readonly accountLocalState = inject(AccountLocalStateService);
   private readonly database = inject(DatabaseService);
@@ -245,7 +247,7 @@ export class FeaturedFeedCardsService {
       });
     }
 
-    if (context.authenticated) {
+    if (context.authenticated && !this.platform.canPayWithAppStore()) {
       cards.push({
         id: 'support-nostria',
         icon: 'favorite',

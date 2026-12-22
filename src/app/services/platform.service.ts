@@ -58,9 +58,9 @@ export class PlatformService {
 
   /** The current app context (web, pwa, native-android, native-ios) */
   readonly appContext = computed<AppContext>(() => {
+    if (this.isNativeIOS()) return 'native-ios';
     const simulated = this.simulatedAppContext();
     if (simulated !== null) return simulated;
-    if (this.isNativeIOS()) return 'native-ios';
     if (this.isNativeAndroid()) return 'native-android';
     if (this.isStandalone()) return 'pwa';
     return 'web';
@@ -84,6 +84,7 @@ export class PlatformService {
    */
   readonly paymentPlatform = computed<PaymentPlatform>(() => {
     const ctx = this.appContext();
+    if (this.isNativeIOS()) return 'app-store';
     const isSimulated = this.simulatedAppContext() !== null;
 
     // Real native shells always route to the platform store.
@@ -130,7 +131,8 @@ export class PlatformService {
     this.isMac.set(/macintosh|mac os x/.test(userAgent) && !/iphone|ipad|ipod/.test(userAgent));
     this.isWindows.set(/windows/.test(userAgent));
     this.isLinux.set(/linux/.test(userAgent) && !/android/.test(userAgent));
-    this.isIOS.set(/iphone|ipad|ipod/.test(userAgent));
+    this.isIOS.set(/iphone|ipad|ipod/.test(userAgent) ||
+      (/macintosh/.test(userAgent) && navigator.maxTouchPoints > 1));
     this.isAndroid.set(/android/.test(userAgent));
   }
 
@@ -154,10 +156,10 @@ export class PlatformService {
     const urlParams = new URLSearchParams(window.location.search);
     const nativeParam = urlParams.get('app_context');
 
-    if (nativeParam === 'android' || this.detectTWA() || this.detectAndroidWebViewShell()) {
-      this.isNativeAndroid.set(true);
-    } else if (nativeParam === 'ios' || this.detectIOSNativeShell()) {
+    if (this.detectIOSNativeShell() || nativeParam === 'ios') {
       this.isNativeIOS.set(true);
+    } else if (nativeParam === 'android' || this.detectTWA() || this.detectAndroidWebViewShell()) {
+      this.isNativeAndroid.set(true);
     }
   }
 

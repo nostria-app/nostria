@@ -1,0 +1,44 @@
+<h1 class="title-font">Nostria</h1>
+@if (!signedIn()) {
+  <p i18n="@@iap.signIn">Sign in to subscribe or restore purchases.</p>
+} @else {
+  @if (!active()) {
+    @if (loading()) {
+      <mat-spinner diameter="32" />
+    } @else if (!plans().length) {
+      <p i18n="@@iap.unavailable">App Store subscriptions are currently unavailable.</p>
+      <button mat-button (click)="loadPlans()" i18n="@@wallet.retry">Retry</button>
+    } @else {
+      <p i18n="@@iap.terms">Subscriptions renew automatically until you cancel in your App Store settings.</p>
+      @for (plan of plans(); track plan.productId) {
+        <mat-card>
+          <mat-card-header>
+            <mat-card-title>{{ plan.displayName }}</mat-card-title>
+          </mat-card-header>
+          <mat-card-content>
+            <p>{{ plan.description }}</p>
+            <div class="price">{{ plan.displayPrice }} · {{ period[plan.billingCycle] }}</div>
+          </mat-card-content>
+          <mat-card-actions>
+            <button mat-flat-button [disabled]="busy() || !iap.appStoreAvailable()"
+              (click)="checkout(plan.productId)" i18n="@@iap.subscribe">Subscribe</button>
+          </mat-card-actions>
+        </mat-card>
+      }
+    }
+  }
+  @if (busy()) {
+    <mat-spinner diameter="24" />
+  }
+  <p role="status">{{ message() }}</p>
+  <button mat-button (click)="checkout()" [disabled]="busy() || !iap.appStoreAvailable()"
+    i18n="@@iap.restore">Restore Purchases</button>
+  <a mat-button href="https://apps.apple.com/account/subscriptions" target="_blank" rel="noopener noreferrer"
+    i18n="@@iap.manage">Manage Subscriptions</a>
+}
+<footer>
+  <a href="https://www.nostria.app/privacy/" target="_blank" rel="noopener noreferrer"
+    i18n="@@iap.privacy">Privacy Policy</a>
+  <a href="https://www.nostria.app/terms/" target="_blank" rel="noopener noreferrer"
+    i18n="@@home.footer.terms">Terms of Use</a>
+</footer>

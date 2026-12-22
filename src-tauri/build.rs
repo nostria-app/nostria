@@ -33,7 +33,10 @@ const MEDIA_SESSION_COMMANDS: &[&str] = &[
 const ANDROID_MEDIA_SESSION_ENV: &str = "DEP_MEDIA_SESSION_ANDROID_LIBRARY_PATH";
 const ANDROID_MEDIA_SESSION_MODULE: &str = "media-session";
 
-const STOREKIT_COMMANDS: &[&str] = &["initialize", "get_products", "purchase", "restore"];
+const STOREKIT_COMMANDS: &[&str] = &[
+    "initialize", "get_products", "purchase", "restore", "unfinished", "finish",
+    "registerListener", "removeListener",
+];
 
 const BILLING_COMMANDS: &[&str] = &[
     "initialize",

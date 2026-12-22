@@ -2,6 +2,7 @@ import { computed, effect, signal, inject, Service } from '@angular/core';
 import { isTauri } from '@tauri-apps/api/core';
 
 import { AccountStateService } from './account-state.service';
+import { PlatformService } from './platform.service';
 import { GrokApiService, GrokHostedPayment, GrokPublicConfig, GrokStatus } from './grok-api.service';
 import { LocalStorageService } from './local-storage.service';
 import { SettingsService } from './settings.service';
@@ -325,6 +326,7 @@ export class AiService {
   private readonly browserWebGpuSupported = typeof navigator !== 'undefined' && 'gpu' in navigator;
   private localStorage = inject(LocalStorageService);
   private accountState = inject(AccountStateService);
+  private readonly platform = inject(PlatformService);
   private grokApi = inject(GrokApiService);
   private worker: Worker | null = null;
   private callbacks: Record<string, WorkerCallback> = {};
@@ -351,7 +353,7 @@ export class AiService {
   grokError = signal('');
   readonly hasHostedGrokAccess = computed(() => {
     const config = this.grokConfig();
-    return !!config?.enabled && !!this.accountState.hasActiveSubscription();
+    return !this.platform.canPayWithAppStore() && !!config?.enabled && this.accountState.hasActiveSubscription();
   });
 
   availableTranslationModels = [
@@ -1204,7 +1206,8 @@ export class AiService {
       : provider === 'nostria'
         ? cloudSettings.nostriaApiKey
         : cloudSettings.xaiApiKey;
-    if (provider === 'xai' && (accessMode === 'hosted' || (!apiKey && this.hasHostedGrokAccess()))) {
+    if (provider === 'xai' && !this.platform.canPayWithAppStore() &&
+        (accessMode === 'hosted' || (!apiKey && this.hasHostedGrokAccess()))) {
       const pubkey = this.accountState.pubkey();
       if (!pubkey) {
         throw new Error('Log in to use hosted Grok credits.');
@@ -1782,7 +1785,7 @@ export class AiService {
 
   async refreshGrokStatus(): Promise<GrokStatus | null> {
     const pubkey = this.accountState.pubkey();
-    if (!pubkey || !this.accountState.hasActiveSubscription()) {
+    if (!pubkey || this.platform.canPayWithAppStore() || !this.accountState.hasActiveSubscription()) {
       this.grokStatus.set(null);
       return null;
     }
@@ -1804,7 +1807,7 @@ export class AiService {
 
   async createGrokTopUp(amountCents: number): Promise<GrokHostedPayment> {
     const pubkey = this.accountState.pubkey();
-    if (!pubkey) {
+    if (!pubkey || this.platform.canPayWithAppStore()) {
       throw new Error('Log in to create a Grok top-up invoice.');
     }
 

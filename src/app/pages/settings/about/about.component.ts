@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, computed, inject, signal, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
+import { Component, isDevMode, computed, inject, signal, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
 import { isTauri } from '@tauri-apps/api/core';
 import { MatCardModule } from '@angular/material/card';
 import { MatIconModule } from '@angular/material/icon';
@@ -90,10 +90,8 @@ export class AboutComponent implements OnInit, OnDestroy {
   /** Show the debug panel on mobile/native builds, or once the log has content. */
   readonly showStoreDebug = computed(
     () =>
-      this.platform.isNativeApp() ||
-      this.platform.isIOS() ||
-      this.platform.isAndroid() ||
-      this.storeDebug.entries().length > 0
+      (isDevMode() || !this.platform.isNativeIOS()) &&
+      (this.platform.isNativeApp() || this.platform.isMobile() || this.storeDebug.entries().length > 0)
   );
 
   readonly storeDiagnostics = computed<DiagnosticRow[]>(() => {

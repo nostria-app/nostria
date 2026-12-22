@@ -20,37 +20,17 @@ pub struct GetProductsRequest {
 #[serde(rename_all = "camelCase")]
 pub struct PurchaseRequest {
     pub product_id: String,
+    pub app_account_token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinishRequest {
+    pub transaction_id: String,
 }
 
 #[cfg(target_os = "ios")]
 pub struct StoreKit<R: Runtime>(PluginHandle<R>);
-
-#[cfg(target_os = "ios")]
-impl<R: Runtime> StoreKit<R> {
-    fn initialize(&self) -> Result<serde_json::Value, String> {
-        self.0
-            .run_mobile_plugin("initialize", ())
-            .map_err(|error| format!("{error}"))
-    }
-
-    fn get_products(&self, request: GetProductsRequest) -> Result<serde_json::Value, String> {
-        self.0
-            .run_mobile_plugin("getProducts", request)
-            .map_err(|error| format!("{error}"))
-    }
-
-    fn purchase(&self, request: PurchaseRequest) -> Result<serde_json::Value, String> {
-        self.0
-            .run_mobile_plugin("purchase", request)
-            .map_err(|error| format!("{error}"))
-    }
-
-    fn restore(&self) -> Result<serde_json::Value, String> {
-        self.0
-            .run_mobile_plugin("restore", ())
-            .map_err(|error| format!("{error}"))
-    }
-}
 
 #[cfg(target_os = "ios")]
 pub trait StoreKitExt<R: Runtime> {
@@ -67,10 +47,15 @@ impl<R: Runtime, T: Manager<R>> StoreKitExt<R> for T {
 const UNSUPPORTED: &str = "In-app purchases are only available in the iOS app";
 
 #[tauri::command]
-fn initialize<R: Runtime>(app: AppHandle<R>) -> Result<serde_json::Value, String> {
+async fn initialize<R: Runtime>(app: AppHandle<R>) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "ios")]
     {
-        return app.storekit().initialize();
+        return app
+            .storekit()
+            .0
+            .run_mobile_plugin_async("initialize", ())
+            .await
+            .map_err(|error| error.to_string());
     }
 
     #[allow(unreachable_code)]
@@ -81,13 +66,18 @@ fn initialize<R: Runtime>(app: AppHandle<R>) -> Result<serde_json::Value, String
 }
 
 #[tauri::command]
-fn get_products<R: Runtime>(
+async fn get_products<R: Runtime>(
     app: AppHandle<R>,
     request: GetProductsRequest,
 ) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "ios")]
     {
-        return app.storekit().get_products(request);
+        return app
+            .storekit()
+            .0
+            .run_mobile_plugin_async("getProducts", request)
+            .await
+            .map_err(|error| error.to_string());
     }
 
     #[allow(unreachable_code)]
@@ -98,13 +88,18 @@ fn get_products<R: Runtime>(
 }
 
 #[tauri::command]
-fn purchase<R: Runtime>(
+async fn purchase<R: Runtime>(
     app: AppHandle<R>,
     request: PurchaseRequest,
 ) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "ios")]
     {
-        return app.storekit().purchase(request);
+        return app
+            .storekit()
+            .0
+            .run_mobile_plugin_async("purchase", request)
+            .await
+            .map_err(|error| error.to_string());
     }
 
     #[allow(unreachable_code)]
@@ -115,15 +110,61 @@ fn purchase<R: Runtime>(
 }
 
 #[tauri::command]
-fn restore<R: Runtime>(app: AppHandle<R>) -> Result<serde_json::Value, String> {
+async fn restore<R: Runtime>(app: AppHandle<R>) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "ios")]
     {
-        return app.storekit().restore();
+        return app
+            .storekit()
+            .0
+            .run_mobile_plugin_async("restore", ())
+            .await
+            .map_err(|error| error.to_string());
     }
 
     #[allow(unreachable_code)]
     {
         let _ = app;
+        Err(UNSUPPORTED.to_string())
+    }
+}
+
+#[tauri::command]
+async fn unfinished<R: Runtime>(app: AppHandle<R>) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "ios")]
+    {
+        return app
+            .storekit()
+            .0
+            .run_mobile_plugin_async("unfinished", ())
+            .await
+            .map_err(|error| error.to_string());
+    }
+
+    #[allow(unreachable_code)]
+    {
+        let _ = app;
+        Err(UNSUPPORTED.to_string())
+    }
+}
+
+#[tauri::command]
+async fn finish<R: Runtime>(
+    app: AppHandle<R>,
+    request: FinishRequest,
+) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "ios")]
+    {
+        return app
+            .storekit()
+            .0
+            .run_mobile_plugin_async("finish", request)
+            .await
+            .map_err(|error| error.to_string());
+    }
+
+    #[allow(unreachable_code)]
+    {
+        let _ = (app, request);
         Err(UNSUPPORTED.to_string())
     }
 }
@@ -143,7 +184,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             initialize,
             get_products,
             purchase,
-            restore
+            restore,
+            unfinished,
+            finish
         ])
         .build()
 }

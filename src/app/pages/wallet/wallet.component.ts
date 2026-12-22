@@ -26,6 +26,7 @@ import { LoggerService } from '../../services/logger.service';
 import { RightPanelService } from '../../services/right-panel.service';
 import { ZapHistoryComponent } from '../../components/zap-history/zap-history.component';
 import { QrCodeComponent } from '../../components/qr-code/qr-code.component';
+import { PlatformService } from '../../services/platform.service';
 import { SupportNostriaComponent } from '../../components/support-nostria/support-nostria.component';
 import { SatDisplayService } from '../../services/sat-display.service';
 
@@ -63,6 +64,7 @@ export class WalletComponent implements OnDestroy {
     this.settingsService.updateSettings({ hideWalletAmounts: !current });
   }
 
+  readonly platform = inject(PlatformService);
   snackBar = inject(MatSnackBar);
   nwcService = inject(NwcService);
   wallets = inject(Wallets);
