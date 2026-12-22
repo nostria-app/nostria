@@ -90,6 +90,7 @@ p { margin: 8px 0; }
 time { font: var(--mat-sys-label-large); color: var(--mat-sys-primary); }
 details, .help { color: var(--mat-sys-on-surface-variant); font: var(--mat-sys-body-small); }
 summary { cursor: pointer; padding-block: 4px; }
+app-user-profile { display: block; margin-block: 8px; }
 .actions { justify-content: flex-start; }
-.actions button { padding-inline: 8px; }
+.actions button { min-width: 0; padding-inline: 6px; }
 .cancel, [role='alert'] { color: var(--mat-sys-error); }

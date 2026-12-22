@@ -6,6 +6,8 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { nip19 } from 'nostr-tools';
 import { AccountStateService } from '../../services/account-state.service';
+import { EventService } from '../../services/event';
+import { UserProfileComponent } from '../user-profile/user-profile.component';
 import { NostrService } from '../../services/nostr.service';
 import { ScheduledPost, ScheduledPostsService, scheduledExpiration } from '../../services/scheduled-posts.service';
 import { ScheduleFields, ScheduleFieldsComponent, scheduleDate } from './schedule-fields.component';
@@ -13,7 +15,7 @@ import { ScheduleFields, ScheduleFieldsComponent, scheduleDate } from './schedul
 @Component({
   selector: 'app-scheduled-posts-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, MatButtonModule, MatIconModule, ScheduleFieldsComponent],
+  imports: [DatePipe, MatButtonModule, MatIconModule, ScheduleFieldsComponent, UserProfileComponent],
   templateUrl: './scheduled-posts-panel.component.html',
   styleUrl: './scheduled-posts-panel.component.scss',
 })
@@ -23,6 +25,7 @@ export class ScheduledPostsPanelComponent {
   private readonly adapter = inject<DateAdapter<Date>>(DateAdapter);
   private readonly account = inject(AccountStateService);
   private readonly nostr = inject(NostrService);
+  private readonly eventService = inject(EventService);
   readonly canSchedule = input(false);
   readonly accountName = input.required<string>();
   readonly useDate = output<Date>();
@@ -70,7 +73,8 @@ export class ScheduledPostsPanelComponent {
       const expiration = scheduledExpiration(post.events);
       const author = nip19.npubEncode(first.pubkey);
       return {
-        post, expiration, author,
+        post, expiration,
+        profile: first.pubkey === this.account.pubkey() ? this.account.profile() : null,
         compactAuthor: first.pubkey === this.account.pubkey()
           ? this.accountName() : author.slice(0, 12) + '…' + author.slice(-6),
         mediaCount: first.tags.filter(tag => tag[0] === 'imeta').length,
@@ -80,7 +84,7 @@ export class ScheduledPostsPanelComponent {
         relays: [...new Set(post.relayUrls.flat())],
         expired: expiration <= this.queue.now(),
         sending: post.leaseUntil > this.queue.now(),
-        canMove: !post.claim && first.pubkey === this.account.pubkey(),
+        canEdit: !post.claim && first.pubkey === this.account.pubkey(),
       };
     });
   });
@@ -99,7 +103,18 @@ export class ScheduledPostsPanelComponent {
     this.monthOverride.set(date);
   }
 
-  edit(post: ScheduledPost): void {
+  async edit(post: ScheduledPost): Promise<void> {
+    if (this.busy()) return;
+    this.busy.set(true);
+    try {
+      const result = await this.eventService.createNote({ scheduledPost: post });
+      if (result?.scheduledAt) this.select(new Date(result.scheduledAt * 1000));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  move(post: ScheduledPost): void {
     const day = new Date(post.events[0].created_at * 1000);
     this.fields.set({ day, time: day });
     this.action.set({ id: post.id, type: 'move' });

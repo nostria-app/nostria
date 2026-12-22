@@ -113,11 +113,7 @@ export class ScheduledPostsService {
   async add(events: Event[]): Promise<void> {
     this.validate(events);
     // Capture the author's destinations now; account switching must not change delivery.
-    const relayUrls = await Promise.all(events.map(event =>
-      this.publisher.getRelayUrlsForPublish(event, { useOptimizedRelays: false })));
-    if (relayUrls.some(urls => urls.length === 0)) {
-      throw new Error($localize`:@@scheduled.noRelays:Configure a write relay before scheduling a post.`);
-    }
+    const relayUrls = await Promise.all(events.map(event => this.resolveRelays(event)));
     const db = await this.db();
     if (events[0].created_at * 1000 <= Date.now()) {
       throw new Error($localize`:@@scheduled.invalid:Choose a future time and sign the post again.`);
@@ -133,6 +129,14 @@ export class ScheduledPostsService {
     await tx.done;
     await this.refresh();
     this.armTimer();
+  }
+
+  private async resolveRelays(event: Event): Promise<string[]> {
+    const urls = await this.publisher.getRelayUrlsForPublish(event, { useOptimizedRelays: false });
+    if (!urls.length) {
+      throw new Error($localize`:@@scheduled.noRelays:Configure a write relay before scheduling a post.`);
+    }
+    return urls;
   }
 
   async reschedule(original: ScheduledPost, createdAt: number, sign: SignEvent): Promise<void> {
@@ -158,19 +162,37 @@ export class ScheduledPostsService {
       }
       events.push(await signScheduledEvent({ kind, pubkey, content, tags, created_at: createdAt }, sign));
     }
+    await this.replace(original, events);
+  }
+
+  async replace(original: ScheduledPost, events: Event[]): Promise<void> {
     this.validate(events);
+    if (original.claim || events[0].pubkey !== original.events[0].pubkey) {
+      throw new Error($localize`:@@scheduled.changed:Schedule changed or post already exists. Refresh and try again.`);
+    }
+    // Keep pinned destinations unless an edit changes who is mentioned or adds a media event.
+    const mentions = (event: Event) => event.tags.filter(tag => tag[0] === 'p')
+      .map(tag => tag[1]).sort().join(',');
+    const relayUrls = await Promise.all(events.map(event => {
+      const index = original.events.findIndex(previous => previous.kind === event.kind &&
+        mentions(previous) === mentions(event));
+      return index < 0 ? this.resolveRelays(event) : original.relayUrls[index];
+    }));
     // Never hold a transaction while waiting on a signer. The original may have been
     // canceled, claimed for delivery or paused in a different tab in the meantime.
     const tx = (await this.db()).transaction('posts', 'readwrite');
     const current = await tx.store.get(original.id);
     const id = events[0].id;
     if (!current || current.claim || current.paused !== original.paused ||
-      current.events[0].pubkey !== events[0].pubkey || await tx.store.getKey(id)) {
+      current.events.length !== original.events.length ||
+      current.events.some((event, index) => event.id !== original.events[index].id) ||
+      events[0].created_at * 1000 <= Date.now() ||
+      (id !== original.id && await tx.store.getKey(id))) {
       await tx.done;
       throw new Error($localize`:@@scheduled.changed:Schedule changed or post already exists. Refresh and try again.`);
     }
-    await tx.store.add({ ...current, id, events });
-    await tx.store.delete(original.id);
+    await tx.store.put({ ...current, id, events, relayUrls });
+    if (id !== original.id) await tx.store.delete(original.id);
     await tx.done;
     await this.refresh();
     this.armTimer();

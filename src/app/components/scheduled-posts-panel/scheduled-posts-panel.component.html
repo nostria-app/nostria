@@ -70,8 +70,12 @@
           <p><span i18n="@@editor.expiration">Expiration</span> · {{ item.expiresAt | date:'medium' }}</p>
         }
         <details>
-          <summary>{{ item.compactAuthor }} · <span i18n="@@collections.relays.title">Relays</span> ({{ item.relays.length }})</summary>
-          <p><span i18n="@@scheduled.author">Author:</span> {{ item.author }}</p>
+          <summary #authorSummary>{{ item.compactAuthor }} · <span i18n="@@collections.relays.title">Relays</span> ({{ item.relays.length }})</summary>
+          @defer (on interaction(authorSummary)) {
+            <app-user-profile [pubkey]="post.events[0].pubkey" view="list"
+              [prefetchedProfile]="item.profile" [showRank]="false" [disableLink]="true"
+              [disableHoverCard]="true" />
+          }
           @for (relay of item.relays; track relay) { <div>{{ relay }}</div> }
         </details>
         @if (post.nextEvent > 0) {
@@ -88,7 +92,7 @@
               <button mat-flat-button (click)="update(post, 'cancel')" [disabled]="busy()" i18n="@@scheduled.confirmCancel">Confirm cancellation</button>
               <button mat-button (click)="action.set(null)" [disabled]="busy()" i18n="@@scheduled.keep">Keep post</button>
             </div>
-          } @else if (action()?.id === post.id && action()?.type === 'move' && item.canMove && !item.expired) {
+          } @else if (action()?.id === post.id && action()?.type === 'move' && item.canEdit && !item.expired) {
             <app-schedule-fields [(fields)]="fields" [disabled]="busy()" [expiration]="item.expiration" />
             <div class="actions">
               <button mat-flat-button (click)="update(post, 'move')"
@@ -99,8 +103,9 @@
           } @else {
             <div class="actions">
               @if (!item.expired) {
-                @if (item.canMove) {
-                  <button mat-button (click)="edit(post)" [disabled]="busy()" i18n="@@scheduled.move">Reschedule</button>
+                @if (item.canEdit) {
+                  <button mat-button (click)="edit(post)" [disabled]="busy()" i18n="@@event.menu.edit">Edit</button>
+                  <button mat-button (click)="move(post)" [disabled]="busy()" i18n="@@scheduled.move">Reschedule</button>
                 }
                 @if (post.paused) {
                   <button mat-button (click)="update(post, 'resume')" [disabled]="busy()">

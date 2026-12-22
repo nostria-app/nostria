@@ -682,6 +682,11 @@
   }
 
   .publish-button {
+    &.save-scheduled {
+      padding-inline: 14px;
+      white-space: nowrap;
+    }
+
     .publish-inline-spinner {
       display: inline-block;
       margin-right: 6px;
@@ -2376,6 +2381,10 @@
 
 .dialog-content-wrapper.scrollable .content-editor-section {
   min-height: 100px;
+
+  &:has(.media-mode-banner) {
+    min-height: 260px;
+  }
 }
 
 .schedule-active {

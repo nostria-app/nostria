@@ -135,6 +135,53 @@ describe('ScheduledPostsService', () => {
 
   const sign = async (unsigned: UnsignedEvent) => finalizeEvent(unsigned, secret);
 
+  it('replaces content and attachments atomically at the same time, retaining the paused state', async () => {
+    const before = event('First draft');
+    await service.add([before]);
+    await service.setPaused(before.id, true);
+    const [post] = service.posts();
+    const image = event('New image', 20);
+    const note = event('New caption');
+    await service.replace(post, [image, note]);
+    expect(service.posts()).toHaveLength(1);
+    expect(service.posts()[0]).toMatchObject({
+      id: image.id, events: [image, note], paused: true,
+      relayUrls: [['wss://author.example'], ['wss://author.example']],
+    });
+    await service.replace(service.posts()[0], [note]);
+    await service.setPaused(note.id, false);
+    now += 60_000;
+    await service.processDue();
+    expect(publisher.publish.mock.calls.map(([event]) => event.id)).toEqual([note.id]);
+  });
+
+  it('keeps the signed original on invalid companion signatures, account switches or missing media relays', async () => {
+    const before = event();
+    await service.add([before]);
+    const [post] = service.posts();
+    const image = event('Photo', 20);
+    const other = finalizeEvent({ kind: 1, content: 'Other', tags: [], created_at: before.created_at },
+      generateSecretKey());
+    await expect(service.replace(post, [image, { ...before, content: 'Invalid' }])).rejects.toThrow();
+    await expect(service.replace(post, [other])).rejects.toThrow();
+    publisher.getRelayUrlsForPublish.mockResolvedValueOnce([]);
+    await expect(service.replace(post, [image, before])).rejects.toThrow();
+    await service.refresh();
+    expect(service.posts()).toEqual([post]);
+    expect(publisher.publish).not.toHaveBeenCalled();
+  });
+
+  it('rejects a stale edit even if only the media companion changed', async () => {
+    const photo = event('Photo', 20);
+    await service.add([photo, event('First note')]);
+    const [post] = service.posts();
+    const note = event('Changed elsewhere');
+    await service.replace(post, [photo, note]);
+    await expect(service.replace(post, [event('Stale change')])).rejects.toThrow();
+    await service.refresh();
+    expect(service.posts()[0].events).toEqual([photo, note]);
+  });
+
   it('re-signs media and both companion references while preserving the saved relays and pause', async () => {
     const media = event('Photo', 20);
     const reference = (event: Event) => nip19.neventEncode({

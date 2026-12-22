@@ -1,4 +1,12 @@
 import type { Event as NostrEvent } from 'nostr-tools';
+import type { ScheduledPost } from '../services/scheduled-posts.service';
+
+export interface NoteEditorDialogResult {
+  published: boolean;
+  scheduled?: boolean;
+  scheduledAt?: number;
+  event?: NostrEvent;
+}
 
 /**
  * Data passed to the NoteEditorDialogComponent
@@ -8,6 +16,7 @@ export interface NoteEditorDialogData {
   dialogTitle?: string;
   dialogHeaderIcon?: string;
   initialPanel?: 'scheduled-posts';
+  scheduledPost?: ScheduledPost;
   /**
    * When false, do not navigate to the newly published event after publish succeeds.
    * Useful in thread views where the user should stay in-context.

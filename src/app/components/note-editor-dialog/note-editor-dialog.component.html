@@ -98,8 +98,8 @@
       @if (!showPreview() && !showOptionsPanel()) {
       <div class="content-editor-section">
 
-        <!-- Media Mode Toggle Banner (hidden until future change) -->
-        @if (false && isMediaModeAvailable() && !inlineMode()) {
+        <!-- Allow an edited post to switch between inline attachments and a media story. -->
+        @if (scheduledPost && isMediaModeAvailable() && !inlineMode()) {
         <div class="media-mode-banner" [class.active]="isMediaMode()">
           <div class="media-mode-info">
             <mat-icon class="media-icon">perm_media</mat-icon>
@@ -110,7 +110,8 @@
                 for media clients</span>
             </div>
           </div>
-          <mat-slide-toggle [checked]="isMediaMode()" (change)="setMediaMode($event.checked)" color="primary">
+          <mat-slide-toggle [checked]="isMediaMode()" (change)="setMediaMode($event.checked)"
+            [disabled]="isPublishing()" aria-label="Publish as Media Story" i18n-aria-label="@@editor.publish-as-media-story">
           </mat-slide-toggle>
         </div>
         }
@@ -197,14 +198,22 @@
       <div class="schedule-options">
         <div class="schedule-heading">
           <span i18n="@@scheduled.time">Date and time (local time)</span>
+          @if (!scheduledPost) {
           <button mat-button type="button" (click)="openScheduledPosts()" [disabled]="isPublishing()">
             <mat-icon>calendar_month</mat-icon>
             <span i18n="@@scheduled.title">Scheduled posts</span> ({{ scheduledPosts.posts().length }})
           </button>
+          } @else if (scheduledPost.paused) {
+          <span i18n="@@scheduled.paused">Paused</span>
+          }
         </div>
         <app-schedule-fields [fields]="scheduleFields()" (fieldsChange)="updateScheduleFields($event)"
           [disabled]="isPublishing()" [expiration]="scheduleExpiration()" />
+        @if (scheduledPost) {
+        <p i18n="@@scheduled.editHelp">Saving signs the changes again. Until then, the original schedule stays in effect.</p>
+        } @else {
         <p i18n="@@scheduled.deviceHelp">Signed now and saved only on this device. Keep the app running to post on time; otherwise it posts when you next open the app. Clearing app data removes scheduled posts.</p>
+        }
         @if (!canSchedule()) {
         <p i18n="@@scheduled.incompatible">Scheduling requires a new Nostr post without X cross-posting or proof of work.</p>
         }
@@ -312,6 +321,7 @@
           </div>
         </div>
 
+        @if (!scheduledPost) {
         <!-- Post to X Option -->
         <div class="option-row">
           <div class="option-header">
@@ -395,6 +405,7 @@
           </div>
         </div>
 
+        }
         <!-- Event JSON Preview Option -->
         <div class="option-row">
           <div class="option-header">
@@ -534,6 +545,7 @@
           @if (media.mimeType?.startsWith('video/')) {
           <span class="video-profile-badge">{{ getVideoOptimizationProfileBadgeLabelForMedia(media) }}</span>
           }
+          @if (getMediaThumbnailSizeLabel(media); as sizeLabel) {
           <div class="media-thumbnail-meta">
             @if (getMediaThumbnailSavingsLabel(media); as savingsLabel) {
             <span class="media-savings"
@@ -542,8 +554,9 @@
               [class.neutral]="getMediaThumbnailSavingsTone(media) === 'neutral'">{{
               savingsLabel }}</span>
             }
-            <span class="media-size">{{ getMediaThumbnailSizeLabel(media) }}</span>
+            <span class="media-size">{{ sizeLabel }}</span>
           </div>
+          }
         </button>
       </div>
       }
@@ -581,7 +594,7 @@
         [color]="showPreview() ? 'primary' : ''" matTooltip="Toggle preview">
         <mat-icon>{{ showPreview() ? 'visibility_off' : 'visibility' }}</mat-icon>
       </button>
-      @if (!isEdit()) {
+      @if (!isEdit() && !scheduledPost) {
       <button mat-icon-button type="button" class="desktop-action action-priority-high persistent-action schedule-button"
         [class.schedule-active]="scheduleEnabled()" [attr.aria-pressed]="scheduleEnabled()"
         [disabled]="isPublishing()"
@@ -657,6 +670,7 @@
         </button>
         }
 
+        @if (!scheduledPost) {
         <button mat-menu-item (click)="clearDraft()" [disabled]="!isDirty()">
           <mat-icon>delete_sweep</mat-icon>
           <span>Clear draft</span>
@@ -666,6 +680,7 @@
           <mat-icon>schedule_send</mat-icon>
           <span i18n="@@scheduled.title">Scheduled posts</span>
         </button>
+        }
 
         <button mat-menu-item (click)="openAiDialog('translate')"
           [disabled]="isUploading() || isPublishing() || showPreview() || showOptionsPanel()">
@@ -718,7 +733,7 @@
       }
 
       <button mat-flat-button (click)="publishNote()" [disabled]="!canPublish() || isPublishing()"
-        class="publish-button" [matTooltip]="inlineMode() ? 'Ctrl+Enter' : 'Alt+Enter'">
+        class="publish-button" [class.save-scheduled]="scheduledPost" [matTooltip]="inlineMode() ? 'Ctrl+Enter' : 'Alt+Enter'">
         @if (isPowMining()) {
         <ng-container>
           <mat-spinner diameter="16" class="publish-inline-spinner"></mat-spinner>
@@ -735,7 +750,9 @@
         </ng-container>
         } @else {
         <ng-container>
-          @if (scheduleEnabled()) {
+          @if (scheduledPost) {
+          <span i18n="@@scheduled.signSave">Sign and save</span>
+          } @else if (scheduleEnabled()) {
           <span i18n="@@scheduled.action">Schedule</span>
           } @else if (inlineMode()) {
           Reply

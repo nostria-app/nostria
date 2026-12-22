@@ -1196,14 +1196,16 @@ After the first browser render, the queue checks overdue posts, arms a timer, an
 again on visibility/online events. Delivery works across account switches without re-signing.
 IndexedDB leases coordinate tabs and recover interrupted delivery; retries reuse signed IDs
 (at-least-once delivery) with backoff. Each media event is checkpointed after relay acceptance.
-Paused and expired posts stay visible without being sent. Rescheduling requires the author's
-signature and is available before the first delivery attempt. The replacement keeps its relay
-destinations, pause state and expiration. Media references are rebuilt before signing the
-companion note. The queue checks the original again and replaces it in one transaction.
+Paused and expired posts stay visible without being sent. Before the first delivery attempt,
+the author can edit or reschedule a post. Editing uses an isolated composer with autosave
+disabled. The original schedule stays in effect until all replacement events are signed,
+including the companion note with its updated media reference. The queue checks the original
+event IDs and pause state again and replaces the record in one transaction. It keeps the
+saved relays for each event kind unless the recipients change.
 Completed posts leave the queue after at least one relay accepts each event. Canceling removes
 pending work. Clearing device app data removes the queue. The Create menu and command palette
 open the calendar inside the note editor. Calendar dates use the device's local time zone.
-Edits, proof-of-work posts, and X cross-posting currently cannot be scheduled.
+Edits to already published notes, proof-of-work posts, and X cross-posting cannot be scheduled.
 
 ### Editors
 

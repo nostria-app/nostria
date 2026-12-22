@@ -67,7 +67,7 @@ import { AiToolsDialogComponent } from '../ai-tools-dialog/ai-tools-dialog.compo
 import { cleanTrackingParametersFromText } from '../../utils/url-cleaner';
 import { DataService } from '../../services/data.service';
 import { ImagePlaceholderService } from '../../services/image-placeholder.service';
-import { NoteEditorDialogData } from '../../interfaces/note-editor';
+import { NoteEditorDialogData, NoteEditorDialogResult } from '../../interfaces/note-editor';
 import { SpeechService } from '../../services/speech.service';
 import { PlatformService } from '../../services/platform.service';
 import { UserProfileComponent } from '../user-profile/user-profile.component';
@@ -92,7 +92,9 @@ import {
   type VideoOptimizationProfile,
 } from '../../interfaces/media-upload';
 import { MaterialCustomDialogComponent } from '../material-custom-dialog/material-custom-dialog.component';
-import { ScheduledPostsService, signScheduledEvent } from '../../services/scheduled-posts.service';
+import {
+  ScheduledPost, ScheduledPostsService, scheduledExpiration, signScheduledEvent,
+} from '../../services/scheduled-posts.service';
 import { ScheduledPostsPanelComponent } from '../scheduled-posts-panel/scheduled-posts-panel.component';
 import {
   ScheduleFields, ScheduleFieldsComponent, scheduleDate,
@@ -100,12 +102,6 @@ import {
 
 // Re-export for backward compatibility
 export type { NoteEditorDialogData } from '../../interfaces/note-editor';
-
-interface NoteEditorDialogResult {
-  published: boolean;
-  scheduled?: boolean;
-  event?: NostrEvent;
-}
 
 interface EditableContentElement extends HTMLDivElement {
   value: string;
@@ -137,6 +133,7 @@ interface ParsedPastedHtmlResult {
 const INLINE_MEDIA_DRAG_TYPE = 'application/x-nostria-inline-media';
 
 interface MediaMetadata {
+  originalImeta?: string[];
   id?: string;
   url: string;
   mimeType?: string;
@@ -296,6 +293,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
   private injector = inject(Injector);
   private materialDialogRef = inject(MatDialogRef<NoteEditorDialogComponent, NoteEditorDialogResult>, { optional: true });
   private materialDialogData = inject<NoteEditorDialogData | null>(MAT_DIALOG_DATA, { optional: true });
+  readonly scheduledPost = this.materialDialogData?.scheduledPost;
 
   dialogRef?: CustomDialogRef<NoteEditorDialogComponent, NoteEditorDialogResult>
     | MatDialogRef<NoteEditorDialogComponent, NoteEditorDialogResult>;
@@ -361,6 +359,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     this.expirationEnabled() ? this.getExpirationDateTime()?.getTime() ?? 0 : Infinity);
 
   toggleSchedule(): void {
+    if (this.scheduledPost) return;
     if (!this.scheduleEnabled() && !this.scheduleFields().day && !this.scheduleFields().time) {
       const next = new Date(Math.ceil((Date.now() + 3_600_000) / 900_000) * 900_000);
       this.scheduleFields.set({ day: next, time: next });
@@ -631,7 +630,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
       if (!this.canSchedule() || !timestamp || timestamp <= this.scheduledPosts.now() ||
         timestamp >= this.scheduleExpiration()) return false;
     }
-    const hasContent = this.content().trim().length > 0;
+    const hasContent = this.content().trim().length > 0 || (this.scheduleEnabled() && this.isMediaModeEnabled());
     const notPublishing = !this.isPublishing();
     const notUploading = !this.isUploading();
     const xPostValid = this.xPostValidation().valid;
@@ -1254,6 +1253,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
   xStatusLoading = computed(() => this.xDualPost.loading());
   xHeaderIndicatorVisible = computed(() => this.xPostingAvailable());
   dialogTitle = computed(() => {
+    if (this.scheduledPost) return $localize`:@@scheduled.editTitle:Edit scheduled post`;
     if (this.showScheduledPosts()) return $localize`:@@scheduled.title:Scheduled posts`;
     if (this.data.dialogTitle) {
       return this.data.dialogTitle;
@@ -1274,7 +1274,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     return 'Create Note';
   });
   dialogHeaderIcon = computed(() =>
-    this.showScheduledPosts() ? 'schedule_send' : this.data.dialogHeaderIcon || 'edit_square');
+    this.showScheduledPosts() || this.scheduledPost ? 'schedule_send' : this.data.dialogHeaderIcon || 'edit_square');
   showShellHeader = computed(() => this.showScheduledPosts() || !this.isKeyboardCompactMode());
   showXHeaderAction = computed(() => !this.inlineMode() && this.xHeaderIndicatorVisible() && this.postToX());
   xHeaderActionTooltip = computed(() => {
@@ -1529,7 +1529,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
       const defaultXPosting = this.syncedSettings.settings().postToXByDefault ?? false;
       const isReply = this.hasReplyTarget();
 
-      if (!this.xPremiumEligible() || this.isEdit() || isReply) {
+      if (this.scheduledPost || !this.xPremiumEligible() || this.isEdit() || isReply) {
         this.postToX.set(false);
         this.xPostingChoiceInitialized = false;
         return;
@@ -1559,7 +1559,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     // Load PoW settings from account state
     const pubkey = this.accountState.pubkey();
     if (pubkey) {
-      const powEnabled = this.accountLocalState.getPowEnabled(pubkey);
+      const powEnabled = !this.scheduledPost && this.accountLocalState.getPowEnabled(pubkey);
       const powDifficulty = this.accountLocalState.getPowTargetDifficulty(pubkey);
       this.powEnabled.set(powEnabled);
       this.powTargetDifficulty.set(powEnabled ? powDifficulty : 0);
@@ -1574,7 +1574,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     }
 
     // Set up auto-save effects
-    this.setupAutoSave();
+    if (!this.scheduledPost) this.setupAutoSave();
 
     // CRITICAL: In inline mode, reactively update data when replyToEvent changes
     // This ensures the reply is always sent to the correct event, even when the user
@@ -1643,6 +1643,11 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
           event: event,
         }
       };
+    }
+
+    if (this.scheduledPost) {
+      this.loadScheduledPost(this.scheduledPost);
+      return;
     }
 
     // Store initial state for dirty detection BEFORE loading draft
@@ -1736,6 +1741,49 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
     }
   }
 
+  private loadScheduledPost(post: ScheduledPost): void {
+    const [first, companion] = post.events;
+    const date = new Date(first.created_at * 1000);
+    this.scheduleFields.set({ day: date, time: date });
+    this.scheduleEnabled.set(true);
+    this.content.set(first.content);
+    this.title.set(first.tags.find(tag => tag[0] === 'title')?.[1] ?? '');
+    this.isMediaMode.set(!!companion);
+
+    // NIP-92: retain the complete tag for existing attachments, including mirrors
+    // and fields the composer doesn't generate. Only new attachments need uploading.
+    const media: MediaMetadata[] = [];
+    for (const tag of this.utilities.getImetaTags(first)) {
+      const values = this.utilities.parseImetaTag(tag, true);
+      const url = values['url'];
+      if (!url) continue;
+      const [width, height] = (values['dim'] ?? '').split('x').map(Number);
+      media.push({
+        url, mimeType: values['m'], alt: values['alt'], sha256: values['x'],
+        image: tag.find(part => part.startsWith('image '))?.slice(6),
+        dimensions: width && height ? { width, height } : undefined,
+        originalSize: Number(values['size']) || undefined,
+        originalImeta: [...tag],
+      });
+    }
+    this.mediaMetadata.set(media);
+
+    // Inline mentions are extracted again from the edited text. Keep explicit
+    // recipients (e.g. reply participants) separate so a deleted mention stays deleted.
+    const inline: string[][] = [];
+    this.extractNip27Tags(first.content, inline);
+    const recipients = (companion ?? first).tags.filter(tag => tag[0] === 'p' &&
+      !inline.some(ref => ref[0] === 'p' && ref[1] === tag[1])).map(tag => tag[1]);
+    this.mentions.set(recipients);
+    const expiration = scheduledExpiration(post.events);
+    if (Number.isFinite(expiration)) {
+      const expires = new Date(expiration);
+      this.expirationEnabled.set(true);
+      this.expirationDate.set(expires);
+      this.expirationTime.set(expires.toTimeString().slice(0, 5));
+    }
+  }
+
   private getAutoDraftKey(): string {
     const pubkey = this.accountState.pubkey();
     return `note-auto-draft-${pubkey}`;
@@ -1814,6 +1862,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   private scheduleAutoSave(): void {
+    if (this.scheduledPost) return;
     // Clear existing timer
     if (this.autoSaveTimer) {
       clearTimeout(this.autoSaveTimer);
@@ -1832,6 +1881,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   private saveAutoDraft(): void {
+    if (this.scheduledPost) return;
     const pubkey = this.accountState.pubkey();
     if (!pubkey) return;
 
@@ -1977,11 +2027,18 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   private clearAutoDraft(): void {
+    if (this.scheduledPost) return;
     const key = this.getAutoDraftKey();
     this.localStorage.removeItem(key);
   }
 
   async publishNote(): Promise<void> {
+    if (this.scheduledPost && (!this.scheduleEnabled() ||
+      this.scheduledPost.events[0].pubkey !== this.currentAccountPubkey())) {
+      this.snackBar.open($localize`:@@scheduled.changed:Schedule changed or post already exists. Refresh and try again.`,
+        undefined, { duration: 5000 });
+      return;
+    }
     if (this.scheduleEnabled() && !this.canSchedule()) {
       this.snackBar.open($localize`:@@scheduled.incompatible:Scheduling requires a new Nostr post without X cross-posting or proof of work.`, undefined, { duration: 5000 });
       return;
@@ -2245,10 +2302,16 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
       if (signedEvent.pubkey !== this.currentAccountPubkey()) {
         throw new Error($localize`:@@scheduled.invalid:Choose a future time and sign the post again.`);
       }
-      await this.scheduledPosts.add([...this.scheduledMediaEvents, signedEvent]);
-      this.clearAutoDraft();
+      if (this.destroyRef.destroyed) return;
+      const events = [...this.scheduledMediaEvents, signedEvent];
+      if (this.scheduledPost) {
+        await this.scheduledPosts.replace(this.scheduledPost, events);
+      } else {
+        await this.scheduledPosts.add(events);
+        this.clearAutoDraft();
+      }
       this.snackBar.open($localize`:@@scheduled.saved:Post scheduled on this device.`, undefined, { duration: 4000 });
-      this.dialogRef?.close({ published: false, scheduled: true });
+      this.dialogRef?.close({ published: false, scheduled: true, scheduledAt: signedEvent.created_at });
       return;
     }
     let preparedXPost: PreparedXPost | undefined;
@@ -2494,6 +2557,15 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
 
   private buildTags(): string[][] {
     const tags: string[][] = [];
+    if (this.scheduledPost) {
+      // NIP-10 reply context and zap splits survive edits. Rebuild inline quotes,
+      // hashtags, expiration, media and the companion's q tag from the new content.
+      const [first, companion] = this.scheduledPost.events;
+      const generated = new Set(['t', 'p', 'q', 'imeta', 'expiration']);
+      for (const tag of (companion ?? first).tags) {
+        if (!generated.has(tag[0])) tags.push([...tag]);
+      }
+    }
 
     // Add reply tags (NIP-10)
     if (this.data?.replyTo) {
@@ -2670,6 +2742,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
    * Format: ["imeta", "url <url>", "m <mime-type>", "blurhash <hash>", "dim <widthxheight>", ...]
    */
   private buildImetaTag(metadata: MediaMetadata): string[] | null {
+    if (metadata.originalImeta) return [...metadata.originalImeta];
     // Use the centralized utility service for building imeta tags
     return this.utilities.buildImetaTag(metadata);
   }
@@ -4123,6 +4196,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   private handleGlobalKeydown = (event: KeyboardEvent): void => {
+    if (this.showScheduledPosts()) return;
     // Alt+D (Windows/Linux) or Cmd+D (Mac) shortcut to toggle dictation
     if (this.platformService.hasModifierKey(event) && (event.key.toLowerCase() === 'd' || event.code === 'KeyD')) {
       event.preventDefault();
@@ -4519,6 +4593,11 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
       });
     }
 
+    if (this.scheduledPost) {
+      this.dialogRef?.close({ published: false });
+      return;
+    }
+
     // Stop PoW if running
     if (this.isPowMining()) {
       this.stopPow();
@@ -4578,6 +4657,7 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
 
   // Clear draft - reset all editable fields to initial state
   clearDraft(): void {
+    if (this.scheduledPost) return;
     this.content.set(this.initialContent);
     this.lastCursorPosition = this.initialContent.length;
     this.mentions.set([...this.initialMentions]);
@@ -4856,6 +4936,9 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
 
     const [hours, minutes] = time.split(':').map(Number);
     const dateTime = new Date(date);
+    if (this.scheduledPost && dateTime.getHours() === hours && dateTime.getMinutes() === minutes) {
+      return dateTime;
+    }
     dateTime.setHours(hours, minutes, 0, 0);
 
     return dateTime;
@@ -5018,8 +5101,8 @@ export class NoteEditorDialogComponent implements OnInit, AfterViewInit, OnDestr
   }
 
   getMediaThumbnailSizeLabel(media: MediaMetadata): string {
-    const comparisonSize = this.getMediaComparisonSize(media);
-    return this.formatCompactFileSize(comparisonSize || this.getMediaUploadSize(media) || this.getMediaOriginalSize(media));
+    const size = this.getMediaComparisonSize(media) || this.getMediaUploadSize(media) || this.getMediaOriginalSize(media);
+    return size ? this.formatCompactFileSize(size) : '';
   }
 
   getMediaThumbnailSavingsLabel(media: MediaMetadata): string {

@@ -8,7 +8,7 @@ import { UtilitiesService } from './utilities.service';
 import { NostrService } from './nostr.service';
 import { EventData } from '../data-resolver';
 import { minutes, NostrRecord } from '../interfaces';
-import { NoteEditorDialogData } from '../interfaces/note-editor';
+import { NoteEditorDialogData, NoteEditorDialogResult } from '../interfaces/note-editor';
 import { DiscoveryRelayService } from './relays/discovery-relay';
 import { OnDemandUserDataService } from './on-demand-user-data.service';
 import { Cache } from './cache';
@@ -2599,7 +2599,7 @@ export class EventService {
   }
 
   // Handler methods for different creation types
-  async createNote(data: NoteEditorDialogData = {}): Promise<{ published: boolean; event?: Event } | undefined> {
+  async createNote(data: NoteEditorDialogData = {}): Promise<NoteEditorDialogResult | undefined> {
     const { NoteEditorDialogComponent } = await import('../components/note-editor-dialog/note-editor-dialog.component');
 
     // Determine dialog title based on context
