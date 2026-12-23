@@ -12,6 +12,14 @@ import {
   StoreProduct,
 } from '../../services/in-app-purchase.service';
 
+// Only the monthly subscriptions are listed in App Store Connect.
+const applePlans = STORE_PRODUCTS.filter(plan => plan.billingCycle === 'monthly');
+const fallbackDetails = {
+  basic: { name: 'Nostria Basic', storage: '1 GB' },
+  premium: { name: 'Nostria Premium', storage: '5 GB' },
+  premium_plus: { name: 'Nostria Premium+', storage: '50 GB' },
+};
+
 @Component({
   selector: 'app-store-subscription',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -33,6 +41,7 @@ export class AppStoreSubscriptionComponent {
   readonly signedIn = computed(() => this.accounts.canSign());
   readonly active = this.accounts.hasActiveSubscription;
   readonly plans = signal<(StoreProduct & AppStoreProductDetails)[]>([]);
+  readonly loadError = signal('');
   readonly loading = signal(false);
   readonly busy = signal(false);
   readonly message = signal('');
@@ -48,20 +57,45 @@ export class AppStoreSubscriptionComponent {
 
   async loadPlans(): Promise<void> {
     this.loading.set(true);
+    this.loadError.set('');
+    this.plans.set([]);
     try {
-      const [config, products] = await Promise.all([
+      const [config, lookup] = await Promise.all([
         this.iap.getBackendStoreConfig(),
-        this.iap.getAppStoreProducts(STORE_PRODUCTS.map(p => p.productId)),
+        this.iap.getAppStoreProducts(applePlans.map(p => p.productId)),
       ]);
-      this.plans.set(STORE_PRODUCTS.flatMap(plan => {
-        const item = products.find(p => p.productId === plan.productId);
-        const supported = config?.appStore.configured && config.products.some(p =>
+      if (!config?.appStore?.configured || !Array.isArray(config.products)) {
+        this.loadError.set(config ? 'IAP-CONFIG' : 'IAP-API');
+        return;
+      }
+      if (lookup.errorCode) {
+        this.loadError.set(lookup.errorCode);
+        return;
+      }
+      let issue = 'IAP-CATALOG';
+      const plans = applePlans.flatMap(plan => {
+        const item = lookup.products.find(p => p.productId === plan.productId);
+        if (!item || !config.products.some(p =>
           p.productId === plan.productId && p.kind === 'subscription' &&
           p.tier === plan.tier && p.billingCycle === plan.billingCycle
-        );
-        return supported && item?.displayPrice && item.displayName && item.description
-          ? [{ ...plan, ...item }] : [];
-      }));
+        )) return [];
+        if (!item.displayPrice?.trim()) {
+          issue = 'IAP-PRICE';
+          return [];
+        }
+
+        // StoreKit can return a priced product with empty localized metadata.
+        const fallback = fallbackDetails[plan.tier];
+        return [{
+          ...plan,
+          displayPrice: item.displayPrice,
+          displayName: item.displayName?.trim() || fallback.name,
+          description: item.description?.trim() ||
+            `@nostria.app · ${fallback.storage} ${$localize`:@@home.backup.description:Cloud storage`}`,
+        }];
+      });
+      this.plans.set(plans);
+      if (!plans.length) this.loadError.set(issue);
     } finally {
       this.loading.set(false);
     }

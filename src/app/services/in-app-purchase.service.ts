@@ -138,6 +138,7 @@ interface WebKitHandlers {
  */
 interface AppStorePurchaseResponse {
   success: boolean;
+  bridgeFailed?: boolean;
   transactionId?: string;
   originalTransactionId?: string;
   productId?: string;
@@ -153,7 +154,7 @@ interface AppStorePurchaseResponse {
   unavailable?: string[];
   /** Bundle identifier the native shell is actually running as */
   bundleId?: string;
-  /** Two-letter storefront country code of the signed-in store account */
+  /** StoreKit storefront country code (ISO 3166-1 alpha-3). */
   storefront?: string;
   purchases?: Array<{
     jwsRepresentation?: string;
@@ -499,7 +500,7 @@ export class InAppPurchaseService {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.debug.error(action, `${command} failed`, message);
-      return { success: false, error: message };
+      return { success: false, bridgeFailed: true, error: message };
     }
   }
 
@@ -545,19 +546,23 @@ export class InAppPurchaseService {
    * Ask StoreKit for product metadata. Confirms the products exist in App Store Connect
    * and that the app is talking to the right storefront.
    */
-  async getAppStoreProducts(productIds: string[]): Promise<AppStoreProductDetails[]> {
+  async getAppStoreProducts(productIds: string[]): Promise<{
+    products: AppStoreProductDetails[];
+    errorCode?: string;
+  }> {
     const response = this.isTauriShell()
       ? await this.invokeNativeStore('getproducts', 'plugin:storekit|get_products', {
         request: { productIds },
       })
       : await this.postAppStoreAction('getproducts', 'getProducts', { productIds });
 
-    if (!response.success) {
-      this.debug.error('getproducts', response.error || 'Failed to load products');
-      return [];
+    if (!response?.success || !Array.isArray(response.products)) {
+      this.debug.error('getproducts', response?.error || 'Failed to load products');
+      const bridgeFailed = response?.bridgeFailed || response?.success !== false;
+      return { products: [], errorCode: bridgeFailed ? 'IAP-BRIDGE' : 'IAP-STOREKIT' };
     }
 
-    const products = response.products ?? [];
+    const products = response.products;
     if (products.length === 0) {
       this.debug.warn(
         'getproducts',
@@ -569,11 +574,13 @@ export class InAppPurchaseService {
           storefront: response.storefront,
         }
       );
-    } else {
-      this.debug.success('getproducts', `StoreKit returned ${products.length} product(s)`, products);
+      const country = response.storefront;
+      const suffix = country && /^[A-Z]{3}$/.test(country) ? `-${country}` : '';
+      return { products, errorCode: `IAP-EMPTY${suffix}` };
     }
 
-    return products;
+    this.debug.success('getproducts', `StoreKit returned ${products.length} product(s)`, products);
+    return { products };
   }
 
   /**

@@ -6,7 +6,10 @@
     @if (loading()) {
       <mat-spinner diameter="32" />
     } @else if (!plans().length) {
-      <p i18n="@@iap.unavailable">App Store subscriptions are currently unavailable.</p>
+      <p role="status">
+        <span i18n="@@iap.unavailable">App Store subscriptions are currently unavailable.</span>
+        @if (loadError()) { <small>({{ loadError() }})</small> }
+      </p>
       <button mat-button (click)="loadPlans()" i18n="@@wallet.retry">Retry</button>
     } @else {
       <p i18n="@@iap.terms">Subscriptions renew automatically until you cancel in your App Store settings.</p>
