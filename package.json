@@ -1,6 +1,6 @@
 {
   "name": "nostria",
-  "version": "4.1.93",
+  "version": "4.1.94",
   "scripts": {
     "ng": "ng",
     "start": "ng serve --host 0.0.0.0 --port 4200",
