@@ -80,6 +80,7 @@ describe('MessagingService history', () => {
       { provide: UtilitiesService, useValue: {
         currentDate: () => now,
         getPTagsValuesFromEvent: (item: NostrEvent) => item.tags.filter(tag => tag[0] === 'p').map(tag => tag[1]),
+        normalizeRelayUrl: (url: string) => url,
         normalizeRelayUrls: (urls: string[], _includeIgnored = false, context?: { allowWs?: boolean }) =>
           urls.filter(url => !url.startsWith('ws://') || context?.allowWs === true),
       } },
@@ -143,6 +144,38 @@ describe('MessagingService history', () => {
       call.relay === leakedAccountWs || call.relay === 'wss://account'
     ))).toBe(false);
     expect(service.getChatMessages(chatId).map(message => message.id)).toEqual(['from-ygg']);
+  });
+
+  it('drops a kind 10050 overlay inbox that matches an account relay stored with different host case and no trailing slash', async () => {
+    const sharedInbox = 'ws://relay.example.onion/';
+    const unnormalizedAccount = 'ws://Relay.Example.onion';
+    const inboxOnly = 'ws://other.example.i2p/';
+    accountRelayUrls = [unnormalizedAccount];
+    getEventByPubkeyAndKind.mockResolvedValue({
+      tags: [['relay', sharedInbox], ['relay', inboxOnly]],
+    });
+    addChat();
+
+    await service.loadMoreMessages(chatId);
+
+    const calls = query.mock.calls.map(([urls, , , options]) => ({
+      relay: urls[0],
+      alone: urls.length === 1,
+      options,
+    }));
+    expect(calls.every(call => call.alone)).toBe(true);
+    expect(calls.some(call => call.relay === sharedInbox)).toBe(false);
+    expect(calls.some(call => call.options?.allowWs === true && call.relay === unnormalizedAccount)).toBe(false);
+    expect(calls).toContainEqual({
+      relay: unnormalizedAccount,
+      alone: true,
+      options: { auth: true },
+    });
+    expect(calls).toContainEqual({
+      relay: inboxOnly,
+      alone: true,
+      options: { auth: true, allowWs: true },
+    });
   });
 
   it('loads legacy messages in both directions across long gaps using peer filters', async () => {
