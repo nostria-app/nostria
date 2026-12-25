@@ -304,6 +304,7 @@
 }
 
 .username-prompt-text {
+  white-space: normal;
   margin: 0;
   color: var(--mat-sys-on-surface-variant);
 }
@@ -331,6 +332,16 @@ mat-list-item:has(.username-prompt) {
     align-items: center;
     gap: 1rem;
   }
+}
+
+.test-badge {
+  display: inline-block;
+  margin-top: 0.25rem;
+  padding: 0.125rem 0.625rem;
+  border-radius: 1rem;
+  background: var(--mat-sys-tertiary-container);
+  color: var(--mat-sys-on-tertiary-container);
+  font: var(--mat-sys-label-medium);
 }
 
 .status-badge {

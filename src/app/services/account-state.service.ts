@@ -26,6 +26,10 @@ const TEMPORARY_PREMIUM_PUBKEYS = new Set([
   '4d033b7870c336209a8b8267829b165df88c6ccd8c1fa0572899b1435726f978',
 ]);
 
+interface SubscriptionAccount extends Account {
+  isSandbox?: boolean;
+}
+
 interface ProfileProcessingState {
   isProcessing: boolean;
   total: number;
@@ -143,14 +147,18 @@ export class AccountStateService implements OnDestroy {
 
   profile = signal<NostrRecord | undefined>(undefined);
 
-  subscriptions = signal<Account[]>([]);
+  subscriptions = signal<SubscriptionAccount[]>([]);
 
   subscription = computed(() => {
     const pubkey = this.pubkey();
     if (!pubkey) return undefined;
 
     const subs = this.subscriptions();
-    return subs.find(sub => sub.pubkey === pubkey);
+    const plan = subs.find(sub => sub.pubkey === pubkey);
+    if (plan?.isSandbox && plan.expires && plan.expires <= Date.now()) {
+      return { ...plan, entitlements: undefined };
+    }
+    return plan;
   });
 
   hasActiveSubscription = computed(() => {
@@ -212,7 +220,20 @@ export class AccountStateService implements OnDestroy {
   // newlyFollowedPubkeys = signal<string[]>([]);
 
   constructor() {
-    // Cache configuration is now handled by the injected cache service
+    // TestFlight periods can end while the app is open. Refetch the server's renewal
+    // at the boundary instead of waiting for the normal multi-day account cache.
+    effect(onCleanup => {
+      const plan = this.subscription();
+      if (typeof window === 'undefined' || !plan?.isSandbox || !plan.expires) return;
+      const remaining = plan.expires - Date.now();
+      if (remaining <= 0) return;
+      const timer = window.setTimeout(() => {
+        if (this.subscription() !== plan) return;
+        this.addSubscription({ ...plan, entitlements: undefined });
+        void this.refreshSubscription().catch(error => this.logger.warn('Subscription refresh failed', error));
+      }, remaining);
+      onCleanup(() => window.clearTimeout(timer));
+    });
 
     // Effect to pre-load account profiles when accounts change
     effect(() => {
@@ -752,18 +773,18 @@ export class AccountStateService implements OnDestroy {
   }
 
   loadSubscriptions() {
-    const subscriptions = this.localStorage.getObject<Account[]>(
+    const subscriptions = this.localStorage.getObject<SubscriptionAccount[]>(
       this.appState.SUBSCRIPTIONS_STORAGE_KEY
     );
     this.subscriptions.set(subscriptions || []);
   }
 
-  addSubscription(account: Account) {
+  addSubscription(account: SubscriptionAccount) {
     const currentSubscriptions = this.subscriptions();
     const existingIndex = currentSubscriptions.findIndex(sub => sub.pubkey === account.pubkey);
 
     // Create a new array to ensure reactivity
-    let updatedSubscriptions: Account[];
+    let updatedSubscriptions: SubscriptionAccount[];
 
     if (existingIndex >= 0) {
       // Update existing subscription by creating new array with updated item
@@ -897,6 +918,11 @@ export class AccountStateService implements OnDestroy {
     }
 
     const subscription = this.subscription() as any;
+
+    if (subscription?.isSandbox) {
+      void this.refreshSubscription().catch(error => this.logger.warn('Subscription refresh failed', error));
+      return;
+    }
 
     // If there was an error, retry only after 1 day
     if (

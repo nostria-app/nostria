@@ -168,7 +168,8 @@ export class RenewComponent implements OnDestroy {
   // Computed values for current subscription
   currentTier = computed(() => this.accountState.subscription()?.tier || 'premium');
   currentExpiry = computed(() => {
-    const expires = this.accountState.subscription()?.expires;
+    const plan = this.accountState.subscription();
+    const expires = plan?.isSandbox ? null : plan?.expires;
     return expires ? new Date(expires) : null;
   });
   isExpired = computed(() => {

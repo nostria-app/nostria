@@ -1167,11 +1167,20 @@ export class InAppPurchaseService {
 
       const result = await response.json().catch(() => ({}));
       if (store === 'app-store') {
+        const protectedPlan = result.isSandbox === true && result.account?.isSandbox !== true &&
+          ['basic', 'premium', 'premium_plus'].includes(result.account?.tier);
         if (result.success !== true || result.store !== store || result.productId !== options?.productId ||
-            !result.transactionId || result.account?.pubkey !== pubkey || !(result.account.expires > Date.now())) {
+            !result.transactionId || result.account?.pubkey !== pubkey ||
+            (!(result.account.expires > Date.now()) && !(protectedPlan && result.account.expires == null))) {
           return false;
         }
         this.accounts.addSubscription(result.account);
+        if (protectedPlan && this.accounts.pubkey() === pubkey) {
+          this.snackBar.open(
+            $localize`:@@iap.testProtected:Test purchase verified. Your current subscription is unchanged.`,
+            undefined, { duration: 6000 }
+          );
+        }
         const request = { transactionId: result.transactionId };
         if (this.isTauriShell()) {
           await this.invokeNativeStore('finish', 'plugin:storekit|finish', { request });

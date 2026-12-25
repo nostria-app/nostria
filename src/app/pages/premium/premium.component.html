@@ -26,6 +26,11 @@
   <mat-card class="subscription-card" [class.expired]="isExpired()" [class.expiring-soon]="isExpiringSoon()">
     <mat-card-header>
       <mat-card-title>Your Subscription</mat-card-title>
+      @if (accountState.subscription()?.isSandbox) {
+      <mat-card-subtitle>
+        <span class="test-badge" i18n="@@iap.testSubscription">Test subscription</span>
+      </mat-card-subtitle>
+      }
       @if (isExpired()) {
       <span class="status-badge expired">Expired</span>
       } @else if (isExpiringSoon()) {
@@ -52,8 +57,8 @@
             }
           </span>
           <span matListItemLine [class.expired-text]="isExpired()">
-            {{ accountState.subscription()?.expires | date: 'mediumDate' }}
-            @if (!isExpired() && expiresIn()) {
+            {{ accountState.subscription()?.expires | date: (accountState.subscription()?.isSandbox ? 'short' : 'mediumDate') }}
+            @if (!accountState.subscription()?.isSandbox && !isExpired() && expiresIn()) {
             ({{ expiresIn() }} remaining)
             }
           </span>
@@ -123,7 +128,7 @@
           </div>
           } @else {
           <div class="history-list">
-            @for (item of subscriptionHistory(); track item.id) {
+            @for (item of subscriptionHistory(); track item.paymentId) {
             <div class="history-item">
               <div class="history-item-main">
                 <div class="history-item-icon">
@@ -135,7 +140,11 @@
                 </div>
               </div>
               <div class="history-item-price">
+                @if (item.isSandbox) {
+                <span i18n="@@iap.testSubscription">Test subscription</span>
+                } @else {
                 {{ formatPrice(item.priceCents, item.currency) }}
+                }
               </div>
             </div>
             }
@@ -155,7 +164,9 @@
               <div class="history-item-main">
                 <div class="history-item-icon" [class.paid]="item.status === 'paid'"
                   [class.pending]="item.status === 'pending'" [class.expired]="item.status === 'expired'">
-                  @if (item.status === 'paid') {
+                  @if (item.status === 'sandbox') {
+                  <mat-icon>science</mat-icon>
+                  } @else if (item.status === 'paid') {
                   <mat-icon>check_circle</mat-icon>
                   } @else if (item.status === 'pending') {
                   <mat-icon>pending</mat-icon>
@@ -165,15 +176,19 @@
                 </div>
                 <div class="history-item-details">
                   <span class="history-item-title">{{ item.tier }} - {{ formatBillingCycle(item.billingCycle) }}</span>
-                  <span class="history-item-date">{{ item.createdAt | date: 'mediumDate' }}</span>
+                  <span class="history-item-date">{{ item.created | date: 'mediumDate' }}</span>
                 </div>
               </div>
               <div class="history-item-meta">
+                @if (item.status === 'sandbox') {
+                <span i18n="@@iap.testSubscription">Test subscription</span>
+                } @else {
                 <span class="history-item-price">{{ formatPrice(item.priceCents, item.currency) }}</span>
                 <span class="history-item-status" [class.paid]="item.status === 'paid'"
                   [class.pending]="item.status === 'pending'" [class.expired]="item.status === 'expired'">
                   {{ item.status }}
                 </span>
+                }
               </div>
             </div>
             }

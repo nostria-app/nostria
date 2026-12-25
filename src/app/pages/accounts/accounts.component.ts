@@ -128,7 +128,7 @@ export class AccountsComponent implements OnInit, OnDestroy {
   // Premium computed values
   isExpired = computed(() => {
     const expires = this.accountState.subscription()?.expires;
-    return expires ? expires < Date.now() : false;
+    return expires ? expires <= Date.now() : false;
   });
 
   expiresIn = computed(() => {
@@ -149,7 +149,9 @@ export class AccountsComponent implements OnInit, OnDestroy {
   });
 
   isExpiringSoon = computed(() => {
-    const expires = this.accountState.subscription()?.expires;
+    const plan = this.accountState.subscription();
+    if (plan?.isSandbox) return false;
+    const expires = plan?.expires;
     if (!expires) return false;
 
     const thirtyDaysFromNow = Date.now() + (30 * 24 * 60 * 60 * 1000);

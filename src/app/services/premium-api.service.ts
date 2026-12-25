@@ -10,27 +10,26 @@ import { Account } from '../api/models/account';
  */
 export interface PaymentHistoryItem {
   id: string;
-  status: 'pending' | 'expired' | 'paid';
+  status: 'pending' | 'expired' | 'paid' | 'sandbox';
   tier: string;
   billingCycle: 'monthly' | 'quarterly' | 'yearly';
   priceCents: number;
   currency?: string;
-  createdAt: number;
-  paidAt?: number;
+  created: number;
+  paid?: number;
 }
 
 /**
  * Subscription history item returned from the API
  */
 export interface SubscriptionHistoryItem {
-  id: string;
+  paymentId: string;
+  isSandbox?: boolean;
   tier: string;
   billingCycle: 'monthly' | 'quarterly' | 'yearly';
   priceCents: number;
   currency?: string;
   purchaseDate: number;
-  startsAt: number;
-  expiresAt: number;
 }
 
 /**

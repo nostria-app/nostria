@@ -496,6 +496,19 @@ Component Template (re-renders via OnPush)
 
 ---
 
+### App Store subscriptions
+
+Nostria sends the StoreKit transaction with NIP-98 authentication to
+`/api/account/verify-store-purchase`. The service checks the transaction with Apple and
+returns both the transaction's `isSandbox` flag and the effective account. An active paid
+plan takes precedence, so a verified test purchase can leave the account unchanged.
+The client caches the returned account and finishes the transaction after verification.
+
+Sandbox plans use the same entitlements as the selected tier. They refresh at Apple's
+expiry and on account load. A real purchase starts its own paid period. The service
+separates transactions by environment and excludes sandbox activity from paid accounts,
+sales and investor revenue.
+
 ## Navigation & Layout System
 
 ### Unified Menu System

@@ -15,6 +15,7 @@ describe('App Store delivery', () => {
   const addSubscription = vi.fn();
   const request = vi.fn<typeof fetch>();
   const postMessage = vi.fn();
+  const open = vi.fn<MatSnackBar['open']>();
   let iap: InAppPurchaseService;
 
   beforeEach(() => {
@@ -31,7 +32,7 @@ describe('App Store delivery', () => {
         { provide: NostrService, useValue: {
           getNIP98AuthToken: vi.fn().mockResolvedValue('signed'),
         } satisfies Pick<NostrService, 'getNIP98AuthToken'> },
-        { provide: MatSnackBar, useValue: {} },
+        { provide: MatSnackBar, useValue: { open } satisfies Pick<MatSnackBar, 'open'> },
         { provide: LoggerService, useValue: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } },
         { provide: StoreDebugService, useValue: {
           info: vi.fn(), success: vi.fn(), warn: vi.fn(), error: vi.fn(),
@@ -72,6 +73,18 @@ describe('App Store delivery', () => {
     expect(await restore).toBe('failed');
     expect(postMessage).toHaveBeenCalledTimes(1);
     expect(addSubscription).not.toHaveBeenCalled();
+  });
+
+  it('finishes a verified sandbox purchase without replacing a protected plan', async () => {
+    const account = { pubkey, tier: 'basic', expires: Date.now() + 60000 };
+    request.mockResolvedValue(Response.json({
+      success: true, isSandbox: true, store: 'app-store', productId, transactionId: '12', account,
+    }));
+    postMessage.mockImplementation(({ action }) => callback({ action, success: true }));
+    expect(await iap.verifyPurchaseWithBackend('123', pubkey, 'app-store', { productId })).toBe(true);
+    expect(addSubscription).toHaveBeenCalledWith(account);
+    expect(open).toHaveBeenCalledWith(expect.stringContaining('unchanged'), undefined, expect.anything());
+    expect(postMessage).toHaveBeenCalledWith({ action: 'finish', transactionId: '12' });
   });
 
   it('ignores unrelated products and restores using the signed transaction', async () => {
