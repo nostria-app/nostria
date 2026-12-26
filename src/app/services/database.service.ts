@@ -166,6 +166,7 @@ export interface ContentNotification extends Notification {
   // Optional: additional metadata
   metadata?: {
     content?: string; // For mentions/replies, the text content
+    hasAirdropTag?: boolean;
     reactionContent?: string; // For reactions, the emoji/content
     reactionEventId?: string; // For reactions, the reaction event ID (kind 7)
     replyEventId?: string; // For replies, the reply event ID (kind 1)

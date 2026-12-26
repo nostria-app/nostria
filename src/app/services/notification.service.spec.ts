@@ -69,6 +69,12 @@ describe('NotificationService event consolidation', () => {
   afterEach(() => TestBed.resetTestingModule());
 
   it.each([
+    '🎁❄️ HOLIDAY ETH DROP! ❄️🎁\n🎮 On-chain game — win FREE ETH for activity! 🏆\n' +
+    '👉 https://example.org/?ref=iqnxp2\n🚀 Limited New Year pool! 💎',
+    '🎅🚀 NEW YEAR GAME — WIN ETH! 🚀🎅 🎯 AI scan = ticket to FREE E…',
+    '🎄✨ NEW YEAR ETH AIRDROP! ✨🎄 🎅 Santa AI checked your wallet…',
+    'Weekend tournament — win SOL! https://example.org/play',
+    'Summer BTC giveaway! We scanned your wallet for eligibility.',
     '💎 Free ETH Drop is LIVE. Check if you qualify',
     '🪂 Live ETH Airdrop! Check your eligibility',
     '⚡ Claim your ETH Bonus! Instant payout',
@@ -113,9 +119,31 @@ describe('NotificationService event consolidation', () => {
     expect(service.likelySpamIds().size).toBe(0);
   });
 
+  it('uses an airdrop tag for linked offers without hiding warnings or ordinary discussion', async () => {
+    const messages = [
+      'Your invitation is ready! https://example.org/?ref=123',
+      'Beware of this offer https://example.org/?ref=123',
+      'Does AirDrop work on your phone?',
+    ];
+    for (const [id, content] of messages.entries()) {
+      await service.persistNotificationToStorage(note(NotificationType.MENTION, {
+        id: String(id), eventId: String(id), metadata: { content, hasAirdropTag: true },
+      }));
+    }
+    await service.loadNotifications();
+    expect(service.likelySpamIds()).toEqual(new Set(['0']));
+    service.markAsNotSpam('0');
+    expect(service.likelySpamIds().size).toBe(0);
+  });
+
   it('keeps warnings, ordinary conversations, and reaction previews visible', () => {
     const messages = [
       'Is the ETH airdrop live yet?',
+      'You can win free tickets for the Bitcoin game https://example.org',
+      'Did you win ETH last year?',
+      'Beware of this game — win free ETH! https://example.org',
+      'I checked your wallet for the missing ETH transaction.',
+      'An analysis of the ETH airdrop https://example.org',
       'Free ETH drop is live. Check if you qualify — this is a scam!',
       'Claim your ticket for the free meetup',
       'Free and open source Bitcoin wallet. Check your balance offline.',

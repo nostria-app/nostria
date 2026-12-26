@@ -12,6 +12,7 @@ import { LocalSettingsService } from './local-settings.service';
 import { UserRelayService } from './relays/user-relay';
 import { UtilitiesService } from './utilities.service';
 import { DesktopNotificationService } from './desktop-notification.service';
+import { getCappedHashtags } from '../utils/hashtags';
 
 /**
  * Query limits for fetching notifications from relays
@@ -1490,6 +1491,9 @@ export class ContentNotificationService implements OnDestroy {
     }
 
     const relayHints = await this.getRelayHintsForAuthor(data.authorPubkey);
+    // Retain only the relevant NIP-24 hashtag signal alongside the bounded preview.
+    const hasAirdropTag = data.kind === kinds.ShortTextNote &&
+      getCappedHashtags(data.sourceEvent).some(tag => tag.toLowerCase() === 'airdrop');
 
     const notification: ContentNotification = {
       id: notificationId,
@@ -1504,6 +1508,7 @@ export class ContentNotificationService implements OnDestroy {
       kind: data.kind,
       metadata: {
         ...data.metadata,
+        ...(hasAirdropTag && { hasAirdropTag }),
         relayHints: data.metadata?.relayHints ?? relayHints,
       },
     };

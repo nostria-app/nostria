@@ -7,6 +7,9 @@ const giveaway = `${asset.source} (?:air ?drop|drop|giveaway|bonus|rewards?)\\b`
 const pitch = /(?:claim|redeem|collect)(?: your)?|live|exclusive/;
 const directOffer = new RegExp(`^(?:free |(?:${pitch.source}) (?:free )?)${giveaway}`);
 const liveOffer = new RegExp(`^${giveaway} is live\\b`);
+const cryptoPrize = new RegExp(`\\bwin (?:free )?${asset.source}`);
+const cryptoGiveaway = new RegExp(giveaway);
+const walletScan = /\b(?:checked|scanned|verified) your wallet\b/;
 const walletAlert = new RegExp(`^(?:${giveaway} alert|wallet snapshot (?:is )?ready)\\b`);
 const distributionPitch = /\b(?:check|see) if you (?:are|re) eligible for (?:the|this) distribution\b/;
 const walletPitch = new RegExp(
@@ -34,7 +37,7 @@ function hasRepeatedScriptMixing(text: string): boolean {
   return false;
 }
 
-// Only inspect the bounded local preview. Never resolve a link or fetch a profile to classify it.
+// Only inspect local notification data. Never resolve a link or fetch a profile to classify it.
 function classify(note: ContentNotification): { likelySpam: boolean; template?: string } | null {
   const content = note.metadata?.content || note.message;
   if (typeof content !== 'string') return null;
@@ -49,14 +52,18 @@ function classify(note: ContentNotification): { likelySpam: boolean; template?: 
 
   const hasLink = withoutLinks !== normalized;
   const hasInvitation = invitation.test(text);
+  // Older previews lack event tags and may end before the referral link.
+  const promotion = (note.metadata?.hasAirdropTag && (hasLink || hasInvitation))
+    || (cryptoPrize.test(text) && (hasLink || /\bgame win\b/.test(text)))
+    || (walletScan.test(text) && cryptoGiveaway.test(text));
   // A link can fall outside the stored preview, and the invitation itself may be disguised.
   const obfuscated = (hasLink || (hasInvitation && asset.test(text)))
     && hasRepeatedScriptMixing(text);
   const walletMatch = walletPitch.exec(text);
-  if (!walletMatch && !hasInvitation && !obfuscated) return null;
+  if (!walletMatch && !hasInvitation && !obfuscated && !promotion) return null;
 
   // Match the opening offer as a phrase so unrelated words elsewhere don't add up to spam.
-  const strongMatch = obfuscated || directOffer.test(text) || liveOffer.test(text);
+  const strongMatch = promotion || obfuscated || directOffer.test(text) || liveOffer.test(text);
   if (walletMatch) {
     // Keep the pitch even for known offers so a second author rotating the headline
     // can be recognized when the link is missing or truncated.

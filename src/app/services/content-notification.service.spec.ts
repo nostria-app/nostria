@@ -10,7 +10,8 @@ import { NotificationService } from './notification.service';
 import { AccountRelayService } from './relays/account-relay';
 import { AccountLocalStateService } from './account-local-state.service';
 import { AccountStateService } from './account-state.service';
-import { DatabaseService, NotificationType } from './database.service';
+import { ContentNotification, DatabaseService, NotificationType } from './database.service';
+import { findLikelySpam } from '../utils/notification-spam';
 import { LocalSettingsService } from './local-settings.service';
 import { UserRelayService } from './relays/user-relay';
 import { UtilitiesService } from './utilities.service';
@@ -24,7 +25,7 @@ describe('ContentNotificationService', () => {
   };
   let mockAccountLocalState: MockedObject<AccountLocalStateService>;
   let mockNotificationService: {
-    likelySpamIds: ReturnType<typeof signal<Set<string>>>;
+    likelySpamIds: ReturnType<typeof signal<ReadonlySet<string>>>;
     notifications: ReturnType<typeof signal<unknown[]>>;
     addNotification: Mock;
     removeNotification: Mock;
@@ -74,7 +75,7 @@ describe('ContentNotificationService', () => {
     mockAccountLocalState.hasProcessedFollowerNotification.mockReturnValue(false);
 
     mockNotificationService = {
-      likelySpamIds: signal(new Set<string>()),
+      likelySpamIds: signal<ReadonlySet<string>>(new Set()),
       notifications: signal<unknown[]>([]),
       addNotification: vi.fn(),
       removeNotification: vi.fn(),
@@ -393,22 +394,27 @@ describe('ContentNotificationService', () => {
   });
 
   describe('refreshRecentNotifications', () => {
-    it('stores likely spam for review without sending a desktop alert', async () => {
+    it.each([
+      { tag: 'AirDrop', alerts: 0 },
+      { tag: 'crypto', alerts: 1 },
+    ])('stores a linked mention tagged "$tag" and sends $alerts desktop alerts', async ({ tag, alerts }) => {
       const event = {
         id: 'giveaway', pubkey: TEST_PUBKEY_B, created_at: Math.floor(Date.now() / 1000),
-        kind: kinds.ShortTextNote, tags: [['p', TEST_PUBKEY_A]],
-        content: 'Claim your ETH bonus!', sig: '',
+        kind: kinds.ShortTextNote, tags: [['p', TEST_PUBKEY_A], ['t', tag]],
+        content: 'Your invitation is ready! https://example.org/?ref=123', sig: '',
       };
-      mockNotificationService.likelySpamIds.set(new Set([`content-${NotificationType.MENTION}-giveaway`]));
+      mockNotificationService.addNotification.mockImplementation((note: ContentNotification) => {
+        mockNotificationService.likelySpamIds.set(findLikelySpam([note], new Set()));
+      });
       mockAccountRelay.getMany.mockImplementation(async <T>(filter: { kinds?: number[] }) =>
         (filter.kinds?.includes(kinds.ShortTextNote) ? [event] : []) as T[],
       );
       await service.initialize();
       await service.refreshRecentNotifications();
       expect(mockNotificationService.persistNotificationToStorage).toHaveBeenCalledWith(
-        expect.objectContaining({ eventId: event.id }),
+        expect.objectContaining({ type: NotificationType.MENTION, eventId: event.id }),
       );
-      expect(TestBed.inject(DesktopNotificationService).notifyContent).not.toHaveBeenCalled();
+      expect(TestBed.inject(DesktopNotificationService).notifyContent).toHaveBeenCalledTimes(alerts);
     });
 
     it.each(['recent', 'history'])('creates only a reply for a root-only note in %s scans', async (scan) => {
@@ -418,7 +424,7 @@ describe('ContentNotificationService', () => {
         pubkey: TEST_PUBKEY_B,
         created_at: now - 60,
         kind: kinds.ShortTextNote,
-        tags: [['p', TEST_PUBKEY_A], ['e', 'parent-note', '', 'root']],
+        tags: [['p', TEST_PUBKEY_A], ['e', 'parent-note', '', 'root'], ['t', 'crypto'], ['t', 'airdrop']],
         content: 'Hello',
         sig: '',
       };
@@ -434,7 +440,10 @@ describe('ContentNotificationService', () => {
       }
 
       expect(mockNotificationService.addNotification).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ type: NotificationType.REPLY, eventId: event.id }),
+        expect.objectContaining({
+          type: NotificationType.REPLY, eventId: event.id,
+          metadata: expect.objectContaining({ hasAirdropTag: true }),
+        }),
       );
     });
 

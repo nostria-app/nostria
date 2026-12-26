@@ -52,6 +52,9 @@ test.describe('Notifications @auth', () => {
         '🚨 Wallet Snapshot Ready: See if you are eligible for the distribution. Claim …',
         '🚨 Wallet Snapshot Ready: See if you are eligible for the distribution. Scan w…',
         '👀 Hurry! Your wАllet quАlifiΕs for the AI ETᎻ DrΟᏢ! https://example.org/promo',
+        '🎁 HOLIDAY ETH DROP! 🎮 On-chain game — win FREE ETH for activity! https://example.org/?ref=1',
+        '🎅 NEW YEAR GAME — WIN ETH! 🎯 AI scan = ticket to FREE ETH!',
+        '🎄 NEW YEAR ETH AIRDROP! 🎅 Santa AI checked your wallet…',
         'Finally a signer on iOS which WORKS.',
       ];
       const fiveDaysAgo = Date.now() - 5 * 86_400_000;
@@ -59,7 +62,7 @@ test.describe('Notifications @auth', () => {
         const eventId = String(index + 1).repeat(64);
         store.put({
           id: 'content-reply-' + eventId, eventId, type: 'reply', title: 'Replied to your note',
-          authorPubkey: String(index + 5).repeat(64), recipientPubkey: pubkey, read: false,
+          authorPubkey: (index + 5).toString(16).repeat(64), recipientPubkey: pubkey, read: false,
           timestamp: fiveDaysAgo - index, message,
           metadata: index ? { content: message } : undefined,
         });
@@ -83,6 +86,7 @@ test.describe('Notifications @auth', () => {
     await page.getByRole('menuitem', { name: /Likely spam/ }).click();
     await expect(rows.filter({ hasText: 'eligible for the distribution' })).toHaveCount(3);
     await expect(rows.filter({ hasText: 'Hurry!' })).toHaveCount(1);
+    await expect(rows.filter({ hasText: /HOLIDAY ETH DROP|NEW YEAR/ })).toHaveCount(3);
     await saveConsoleLogs('notifications-saved-spam');
   });
 
