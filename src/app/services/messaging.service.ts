@@ -1913,9 +1913,8 @@ export class MessagingService implements NostriaService {
         return;
       }
 
-      // Check which relays are different from account relays
-      const accountRelays = new Set(this.relay.getRelayUrls());
-      const uniqueRelays = allAdditionalRelays.filter(url => !accountRelays.has(url));
+      // Kind 10050 URLs already on the account list stay on the auth-only path.
+      const uniqueRelays = this.inboxOnlyRelayUrls(allAdditionalRelays, this.relay.getRelayUrls());
 
       if (uniqueRelays.length === 0) {
         this.logger.debug('All additional relays are same as account relays, skipping duplicate query');
@@ -2095,8 +2094,23 @@ export class MessagingService implements NostriaService {
 
   /** Kind 10050 URLs that are not also on the account list. allowWs stays here only. */
   private inboxOnlyRelayUrls(dmRelayUrls: string[], accountRelays: string[]): string[] {
-    const accountSet = new Set(accountRelays);
-    return dmRelayUrls.filter(url => !accountSet.has(url));
+    const accountKeys = new Set(accountRelays.map(url => this.relayIdentity(url)));
+    return dmRelayUrls.filter(url => !accountKeys.has(this.relayIdentity(url)));
+  }
+
+  /**
+   * Same relay when the only differences are normalization: trailing slash
+   * and host case. updateRelays can store account URLs unnormalized.
+   * allowWs keeps overlay URLs in the comparison instead of dropping them.
+   */
+  private relayIdentity(url: string): string {
+    const normalized = this.utilities.normalizeRelayUrl(url, false, { allowWs: true });
+    const candidate = (normalized || url).trim();
+    try {
+      return new URL(candidate).href;
+    } catch {
+      return candidate;
+    }
   }
 
   private async queryInboxAndAccount(
