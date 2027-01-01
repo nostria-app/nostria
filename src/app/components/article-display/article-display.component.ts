@@ -62,8 +62,6 @@ import { SatDisplayService } from '../../services/sat-display.service';
 import { PdfViewerComponent } from '../pdf-viewer/pdf-viewer.component';
 import { getCappedHashtags, MAX_EVENT_HASHTAGS } from '../../utils/hashtags';
 
-type ArticleEmbedState = 'loading' | 'loaded' | 'failed';
-
 export interface ArticleData {
   event?: Event;
   title: string;
@@ -254,7 +252,6 @@ export class ArticleDisplayComponent implements OnDestroy {
   private musicEmbedRefs: ComponentRef<MusicEmbedComponent>[] = [];
   private eventEmbedRefs: ComponentRef<NostrEventComponent>[] = [];
   private pdfEmbedRefs: ComponentRef<PdfViewerComponent>[] = [];
-  private eventEmbedStates = new Map<string, ArticleEmbedState>();
   private markdownObserver: MutationObserver | null = null;
   private observedMarkdownContainer: HTMLElement | null = null;
   private enhanceScheduled = false;
@@ -434,7 +431,6 @@ export class ArticleDisplayComponent implements OnDestroy {
 
         this.ensureMarkdownObserver();
         this.scheduleEnhanceMusicEmbeds(true);
-        this.enhanceEventEmbeds(true);
         this.enhancePdfEmbeds(true);
       });
     });
@@ -691,29 +687,26 @@ export class ArticleDisplayComponent implements OnDestroy {
       '.nostr-embed-preview[data-event-id]:not([data-kind="36787"]):not([data-kind="34139"])'
     );
 
-    if (!force && placeholders.length === 0) {
-      return;
-    }
-
-    this.destroyEventEmbeds();
-
-    if (placeholders.length === 0) {
-      return;
+    if (force) {
+      this.destroyEventEmbeds();
     }
 
     for (const node of placeholders) {
       const eventId = node.dataset['eventId'];
-      if (!eventId) {
+      if (!eventId || !/^[0-9a-f]{64}$/i.test(eventId)) {
         continue;
       }
 
+      // The observer must not start another lookup when the placeholder changes.
+      node.removeAttribute('data-event-id');
       this.renderEventEmbedPlaceholder(node, eventId, 'loading');
       void this.renderEventEmbed(node, eventId);
     }
   }
 
   private async renderEventEmbed(node: HTMLElement, eventId: string): Promise<void> {
-    const authorPubkey = node.dataset['author'];
+    const author = node.dataset['author'];
+    const authorPubkey = author && /^[0-9a-f]{64}$/i.test(author) ? author : undefined;
     const record = await this.referencedEventService.getReferencedEvent(eventId, {
       authorPubkey,
     });
@@ -730,7 +723,6 @@ export class ArticleDisplayComponent implements OnDestroy {
     const host = document.createElement('div');
     host.className = 'article-event-embed';
     node.replaceWith(host);
-    this.eventEmbedStates.set(eventId, 'loaded');
 
     const componentRef = createComponent(NostrEventComponent, {
       environmentInjector: this.environmentInjector,
@@ -749,27 +741,27 @@ export class ArticleDisplayComponent implements OnDestroy {
     this.eventEmbedRefs.push(componentRef);
   }
 
-  private renderEventEmbedPlaceholder(node: HTMLElement, eventId: string, state: ArticleEmbedState): void {
-    this.eventEmbedStates.set(eventId, state);
-
+  private renderEventEmbedPlaceholder(node: HTMLElement, eventId: string, state: 'loading' | 'failed'): void {
+    const placeholder = document.createElement('div');
+    placeholder.className = `article-embed-placeholder ${state}`;
+    placeholder.dataset['eventId'] = eventId;
+    const status = document.createElement('div');
+    status.className = 'article-embed-status';
+    status.textContent = state === 'loading'
+      ? 'Loading referenced post...'
+      : 'Failed to load referenced post.';
+    placeholder.append(status);
+    node.replaceChildren(placeholder);
     if (state === 'loading') {
-      node.innerHTML = `
-        <div class="article-embed-placeholder loading" data-event-id="${eventId}">
-          <div class="article-embed-status">Loading referenced post...</div>
-        </div>
-      `;
       return;
     }
 
-    node.innerHTML = `
-      <div class="article-embed-placeholder failed" data-event-id="${eventId}">
-        <div class="article-embed-status">Failed to load referenced post.</div>
-        <button type="button" class="article-embed-retry">Retry</button>
-      </div>
-    `;
-
-    const retryButton = node.querySelector<HTMLButtonElement>('.article-embed-retry');
-    retryButton?.addEventListener('click', (event) => {
+    const retryButton = document.createElement('button');
+    retryButton.type = 'button';
+    retryButton.className = 'article-embed-retry';
+    retryButton.textContent = 'Retry';
+    placeholder.append(retryButton);
+    retryButton.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
       this.renderEventEmbedPlaceholder(node, eventId, 'loading');

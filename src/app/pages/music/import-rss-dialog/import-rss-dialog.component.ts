@@ -15,6 +15,7 @@ import { FormBuilder, ReactiveFormsModule, FormsModule } from '@angular/forms';
 import { Event, nip19 } from 'nostr-tools';
 import { MediaService } from '../../../services/media.service';
 import { formatDuration } from '../../../utils/format-duration';
+import { stripRssHtml } from '../../../utils/podcast-rss';
 import { AccountStateService } from '../../../services/account-state.service';
 import { NostrService } from '../../../services/nostr.service';
 import { RelaysService } from '../../../services/relays/relays';
@@ -321,7 +322,7 @@ export class ImportRssDialogComponent {
             imageUrl: itemImage,
             duration: this.formatRssDuration(duration),
             releaseDate: this.formatDate(pubDate ? new Date(pubDate) : new Date()),
-            description: this.stripHtml(description),
+            description: stripRssHtml(description),
             trackNumber: index + 1,
             genres,
             aiGenerated: false,
@@ -409,12 +410,6 @@ export class ImportRssDialogComponent {
     }
 
     return '';
-  }
-
-  private stripHtml(html: string): string {
-    const div = document.createElement('div');
-    div.innerHTML = html;
-    return div.textContent || div.innerText || '';
   }
 
   private formatRssDuration(duration: string): string {
