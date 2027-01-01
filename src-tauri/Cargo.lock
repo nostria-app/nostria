@@ -2510,7 +2510,7 @@ dependencies = [
 
 [[package]]
 name = "nostria"
-version = "4.1.96"
+version = "4.1.97"
 dependencies = [
  "base64 0.22.1",
  "image",
