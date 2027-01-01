@@ -255,18 +255,23 @@ bubblewrap init --manifest https://nostria.app/manifest.webmanifest --drectory=s
 bubblewrap build
 ```
 
-## ZapStore
+## Zapstore
 
-```
-# Make sure the signing method is added to the .env file
+[Publish to Zapstore](.github/workflows/zapstore.yml) runs when a stable GitHub release
+is published. It uses the signed `Nostria_<version>.apk` attached to that tag and the
+listing in [zapstore.yaml](zapstore.yaml). Drafts and prereleases are skipped.
 
-go install github.com/zapstore/zsp@latest
+To authorize CI for the first time or rotate its [delegate](https://zapstore.dev/help/publish):
 
-./zsp publish
+1. Create a dedicated Nostr key pair for CI. Run [`zsp`](https://zapstore.dev/developers)
+   from the repository root with the owner's signer available locally as `SIGN_WITH`.
+2. Select **Set up CI/CD publishing (advanced)**, enter the delegate's `npub` and
+   sign the updated claim locally using the GitHub APK's signing keystore and owner key.
+3. Run `gh secret set ZAPSTORE_SIGN_WITH --repo nostria-app/nostria` and enter the
+   **delegate's** `nsec` at the hidden prompt. Keep the owner's key out of GitHub.
 
-# Preview using a local web browser.
-# Verify the events before publishing.
-```
+Run `zsp check` to verify the claim and published version. Renew the claim before
+it expires. If a release is already listed, re-running the job leaves it unchanged.
 
 ## Classifications
 

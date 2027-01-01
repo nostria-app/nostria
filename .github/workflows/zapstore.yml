@@ -1,0 +1,58 @@
+name: Publish to Zapstore
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'nostria-app/nostria' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: public/screenshots
+
+      - name: Verify release APK and install zsp
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a stable release tag like v4.1.97"
+            exit 1
+          fi
+          apk="Nostria_${GITHUB_REF_NAME#v}.apk"
+          digest=$(jq -r --arg apk "$apk" '.release.assets[] | select(.name == $apk) | .digest' "$GITHUB_EVENT_PATH")
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Missing $apk or its GitHub SHA-256 digest"
+            exit 1
+          fi
+          echo "APK_HASH=${digest#sha256:}" >> "$GITHUB_ENV"
+
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o zsp https://github.com/zapstore/zsp/releases/download/v2.2.0/zsp-2.2.0-linux-amd64
+          echo "b5bb71a9a8e13d4ca1e6936ecdcc8a5ac67d3527eb209c8f396df6f8bbac7bb8  zsp" | sha256sum -c -
+          chmod +x zsp
+
+      - name: Publish the tagged GitHub release
+        shell: bash
+        env:
+          SIGN_WITH: ${{ secrets.ZAPSTORE_SIGN_WITH }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          : "${SIGN_WITH:?Set ZAPSTORE_SIGN_WITH to the authorized Zapstore delegate secret}"
+          filter="^${GITHUB_REF_NAME//./\\.}$"
+          if result=$("$RUNNER_TEMP/zsp" publish --json --release-filter "$filter" --apk-hash "$APK_HASH" 2>&1); then
+            echo "$result"
+          elif jq -e '.error.code == "release_already_published"' >/dev/null <<< "$result"; then
+            echo "This version is already on Zapstore."
+          else
+            echo "$result" >&2
+            exit 1
+          fi
