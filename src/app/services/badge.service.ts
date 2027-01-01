@@ -27,6 +27,33 @@ export interface AcceptedBadge {
   slug: string;
 }
 
+/**
+ * NIP-58: a profile's accepted badge is genuine only if the award (kind 8) it points to
+ * was issued by the badge definition's author, references that definition, and awards
+ * the profile's pubkey. Relays do not enforce this, so anyone can list any badge.
+ */
+export function isValidBadgeAward(
+  award: NostrEvent | null | undefined,
+  definitionATag: string,
+  profilePubkey: string
+): boolean {
+  if (!award || award.kind !== kinds.BadgeAward) {
+    return false;
+  }
+
+  const definitionPubkey = definitionATag.split(':')[1];
+  if (!definitionPubkey || award.pubkey !== definitionPubkey) {
+    return false;
+  }
+
+  const referencesDefinition = award.tags.some(tag => tag[0] === 'a' && tag[1] === definitionATag);
+  const awardsProfile = award.tags.some(tag => tag[0] === 'p' && tag[1] === profilePubkey);
+  return referencesDefinition && awardsProfile;
+}
+
+// Upper bound on verifying one accepted badge's award; slower lookups keep the badge (see verifyAcceptedBadges).
+const BADGE_AWARD_LOOKUP_TIMEOUT_MS = 5000;
+
 interface BadgeLoadOptions {
   refresh?: boolean;
 }
@@ -143,14 +170,60 @@ export class BadgeService implements NostriaService {
     return a.id === b.id && a.created_at === b.created_at;
   }
 
-  private applyAcceptedBadgesEvent(profileBadgesEvent: NostrEvent | null): void {
+  private async applyAcceptedBadgesEvent(
+    profileBadgesEvent: NostrEvent | null,
+    pubkey: string,
+    requestId: number
+  ): Promise<void> {
     if (profileBadgesEvent) {
-      this.parseBadgeTags(profileBadgesEvent.tags);
+      const pairs = await this.verifyAcceptedBadges(pubkey, this.parseBadgeTags(profileBadgesEvent.tags));
+      if (requestId !== this.acceptedLoadRequestId) {
+        return;
+      }
+
+      this.acceptedBadges.set(pairs);
       this.profileBadgesEvent.set(profileBadgesEvent);
     } else {
       this.acceptedBadges.set([]);
       this.profileBadgesEvent.set(null);
     }
+  }
+
+  /**
+   * Drops accepted badges whose award is missing from the profile's e-tags or is confirmed invalid
+   * (not found, or fails NIP-58 validation). A lookup that errors or times out cannot prove the
+   * badge is forged, so it is kept to avoid hiding genuine badges during a relay outage.
+   */
+  private async verifyAcceptedBadges(pubkey: string, badges: AcceptedBadge[]): Promise<AcceptedBadge[]> {
+    const verified = await Promise.all(
+      badges.map(async badge => {
+        const awardId = badge.eTag[1];
+        if (!awardId) {
+          return null;
+        }
+
+        let award: NostrEvent | null | undefined;
+        try {
+          award = (await this.withLookupTimeout(this.data.getEventById(awardId)))?.event;
+        } catch (err) {
+          console.warn('Could not look up badge award, keeping badge unverified:', awardId, err);
+          return badge;
+        }
+
+        return isValidBadgeAward(award, badge.id, pubkey) ? badge : null;
+      })
+    );
+
+    return verified.filter((badge): badge is AcceptedBadge => badge !== null);
+  }
+
+  private withLookupTimeout<T>(lookup: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Badge award lookup timed out')), BADGE_AWARD_LOOKUP_TIMEOUT_MS);
+    });
+
+    return Promise.race([lookup, timeout]).finally(() => clearTimeout(timer));
   }
 
   async loadAcceptedBadges(pubkey: string, options: BadgeLoadOptions = {}): Promise<void> {
@@ -166,7 +239,7 @@ export class BadgeService implements NostriaService {
         return;
       }
 
-      this.applyAcceptedBadgesEvent(cachedProfileBadgesEvent);
+      await this.applyAcceptedBadgesEvent(cachedProfileBadgesEvent, pubkey, requestId);
 
       if (!options.refresh) {
         return;
@@ -184,10 +257,10 @@ export class BadgeService implements NostriaService {
       }
 
       if (profileBadgesEvent) {
-        this.applyAcceptedBadgesEvent(profileBadgesEvent);
+        await this.applyAcceptedBadgesEvent(profileBadgesEvent, pubkey, requestId);
         await this.database.saveEvent(profileBadgesEvent);
       } else {
-        this.applyAcceptedBadgesEvent(null);
+        await this.applyAcceptedBadgesEvent(null, pubkey, requestId);
       }
     } catch (err) {
       if (requestId !== this.acceptedLoadRequestId) {
@@ -645,7 +718,7 @@ export class BadgeService implements NostriaService {
     return recipients;
   }
 
-  private parseBadgeTags(tags: string[][]): void {
+  private parseBadgeTags(tags: string[][]): AcceptedBadge[] {
     // Find the 'a' tags
     const aTags = tags.filter(tag => tag[0] === 'a');
     // Find the 'e' tags
@@ -653,7 +726,7 @@ export class BadgeService implements NostriaService {
 
     // Match them together based on their position
     const pairs = aTags.map((aTag, index) => {
-      const eTag = index < eTags.length ? eTags[index] : null;
+      const eTag = index < eTags.length ? eTags[index] : [];
 
       const values = aTag[1].split(':');
       const kind = values[0];
@@ -665,14 +738,14 @@ export class BadgeService implements NostriaService {
         slug,
         kind,
         id: aTag[1],
-        eventId: eTag![0],
+        eventId: eTag[1],
         aTag,
-        eTag: eTag || [],
+        eTag,
       };
     });
 
     console.log('Parsed badge pairs:', pairs);
-    this.acceptedBadges.set(pairs);
+    return pairs;
   }
 
   /**
